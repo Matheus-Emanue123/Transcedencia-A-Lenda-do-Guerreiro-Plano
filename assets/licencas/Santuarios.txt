@@ -1,0 +1,17 @@
+Santuários dos altares (Fase IX, Restauração de Planícia)
+
+City Building Game Art (www.CityBuildingKit.com) - "Magic Summoning Circle" - https://opengameart.org/node/66658
+ Licença CC0 1.0. Original (FBX ASCII) em assets/models/src/santuario/circulo; convertido por tools/bake_fbx.py
+
+Kenney (www.kenney.nl) - licença CC0 1.0 (domínio público)
+ - Castle Kit: wall (recolorido de arenito para pedra cinza)
+ - Graveyard Kit: pillar-square, altar-stone, candle-multiple
+ Obtidos em https://opengameart.org/content/castle-kit e https://opengameart.org/content/graveyard-kit
+ Originais em assets/models/src/santuario/castelo e .../cemiterio (com o License.txt de cada kit)
+
+Zach Miller - "Anubis Statue" - https://poly.pizza/m/9iPeQxL30oq
+ Licença Creative Commons Attribution 3.0 (CC-BY 3.0): https://creativecommons.org/licenses/by/3.0/
+ Original em assets/models/src/santuario/anubis.glb; simplificado (1983 -> 559 faces) por tools/bake_gltf.py
+
+gfroad - "teleport circle - sprite sheet" - https://opengameart.org/content/teleport-circle-sprite-sheet
+ Licença CC0 1.0. Arquivo: assets/textures/teleport_circle.png (4 dos 16 quadros, tingidos no jogo)
