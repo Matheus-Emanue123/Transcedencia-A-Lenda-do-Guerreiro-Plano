@@ -17,7 +17,7 @@ NOMES = [
     ('VI', 'A Torre das Curvas', 'Curvas de Bézier'),
     ('VII', 'O Limiar da Profundidade', 'Projeções geométricas'),
     ('VIII', 'A Forja da Revolução', 'Superfícies e malhas'),
-    ('IX', 'Transcendência', 'Câmera virtual e pipeline 3D'),
+    ('IX', 'Transcendência', 'Câmera, 3D, modificadores, partículas, luz'),
 ]
 
 CREDITOS = (
@@ -35,11 +35,13 @@ CREDITOS = (
     "e cynicmusic ('Dramatic Boss Encounter').\n"
     " • Efeitos sonoros (CC0): Kenney (RPG Audio, Impact, Interface, UI Audio, Music Jingles, Digital Audio, "
     "Sci-fi Sounds) e OpenGameArt: rubberduck, Julien Matthey, AntumDeluge, Almitory, Ogrebane, IgnasD, "
-    "themightyglider, VishwaJai, StarNinjas, Darsycho, Thimras, isaiah658, JaggedStone, SketchMan3, pyranostudios.\n"
+    "themightyglider, VishwaJai, StarNinjas, Darsycho, Thimras, isaiah658, JaggedStone, SketchMan3, pyranostudios, eugeneloza e Nocturnal_Vanguard (sussurros).\n"
     " • Vorax 3D: MattBas - 'Simple 3D Dragon Model' (CC-BY-SA 4.0, OpenGameArt.org), recolorido e com animações novas.\n"
     " • Modelos 3D (CC0): Volumar - Quaternius (RPG Characters); "
     "castelo, moinho, casas e montanhas - Kay Lousberg (KayKit Medieval Builder Pack); árvores e arbustos - "
-    "Quaternius (via Poly Pizza).\n"
+    "Quaternius (via Poly Pizza); aldeões animados - Kenney (Mini Characters); santuários - City Building Game Art (Magic Summoning Circle) e Kenney (Castle Kit, Graveyard Kit).\n"
+    " • Estátuas de Anúbis: Zach Miller - 'Anubis Statue' (CC-BY 3.0, Poly Pizza). Círculo mágico: gfroad - "
+    "'teleport circle' (CC0, OpenGameArt.org).\n"
     " • Fontes: MedievalSharp (Wojciech Kalinowski) e Press Start 2P (CodeMan38) - SIL Open Font License\n"
 )
 

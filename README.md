@@ -29,9 +29,35 @@ texturas, formas, curvas, profundidade e termina num mundo 3D renderizado em tem
 | VI | A Torre das Curvas | **Curvas de Bézier** / De Casteljau | Arrasta pontos de controle para guiar uma bola de fogo pelos anéis, desviando dos pilares (quadrática e cúbicas) |
 | VII | O Limiar da Profundidade | **Projeções** ortográfica e perspectiva | Gira objetos 3D até a projeção coincidir com a fechadura (quadrado, hexágono do cubo, triângulo, túnel em perspectiva) |
 | VIII | A Forja da Revolução | **Superfícies de revolução** e **malhas** | Modela o perfil (Bézier) de um elmo e de um cálice; a forja gira o perfil e gera a malha 3D |
-| IX | Transcendência | **Câmera virtual** (lookAt), **pipeline 3D**, **modelos OBJ**, **mapeamento de textura** | Explora em primeira pessoa um mundo 3D (castelo, moinho, lagos, florestas, montanhas) e os sete reinos que o Feitiço Dimensional de Vorax achatou, onde os planicianos ainda andam desenhados no chão; absorve os 3 Cristais Dimensionais que selam o feitiço, descobre que o quarto cristal é o próprio Vorax e o derrota em 3D, devolvendo a altura aos reinos |
+| IX | Transcendência | **Câmera virtual** (lookAt), **pipeline 3D**, **modelos OBJ**, **mapeamento de textura** | Explora em primeira pessoa um mundo 3D (castelo, moinho, lagos, florestas, montanhas) e os sete reinos que o Feitiço Dimensional de Vorax achatou, onde os planicianos ainda andam desenhados no chão; absorve os 3 Cristais Dimensionais que selam o feitiço, descobre que o quarto cristal é o próprio Vorax e o derrota em 3D. Depois, na **Restauração de Planícia**, desfaz as três marcas do último sopro de Vorax com três rituais: **Modificadores** (aula 24), **Sistemas de Partículas** (aula 25) e **Iluminação e Sombra** (aula 26) |
 
 Em todas as fases, **H** abre o "Pergaminho do Conhecimento", com a teoria e as fórmulas do conceito.
+
+### Restauração de Planícia (fim da Fase IX)
+
+Derrotado, Vorax lança um último sopro que deixa três marcas: os reinos continuam esmagados, o fogo dele queima a
+Fazenda Plana e o Sol perde o brilho (o mundo fica cinza, só com luz ambiente). Cada ritual tem um altar num
+**santuário antigo** afastado da praça (noroeste, leste e sudoeste): uma plataforma de pedra com escadaria, muros
+com runas entalhadas, pilares com chamas-fátuas e estátuas de deuses antigos cujos olhos brilham enquanto o feitiço
+dura. O altar abre um painel com os controles e as fórmulas da aula, e a câmera voa até o alvo.
+
+Cada altar fica no centro de um **círculo mágico** de runas desenhado no chão: ele gira devagar, pulsa e brilha
+mais (com faíscas subindo das runas) à medida que Sir Lineu se aproxima, enquanto **sussurros** ficam mais altos e a
+música abaixa. Concluído o ritual, o círculo se acalma, as estátuas fecham os olhos e os sussurros daquele altar se calam.
+
+| Ritual | Conceito | O que o jogador faz |
+|---|---|---|
+| **Forma** (altar roxo) | **Modificadores** (aula 24): Squeeze/Stretch, Skew, Taper, Bend | O feitiço é uma pilha Taper → Skew → Squeeze aplicada ao Castelo de Planícia. O jogador monta a pilha de inversos **na ordem contrária** (Stretch, Skew, Taper); na ordem errada a forma não volta. Um perfil lateral (projeção ortográfica) compara com a forma original. Quando o castelo volta, todos os reinos se erguem |
+| **Água** (altar azul) | **Sistemas de partículas** (aula 25): emissor, tempo de vida, p(t) = p₀ + v₀t + ½gt², Euler semi-implícito | Configura um jato d'água (elevação, velocidade inicial, tempo de vida e taxa de emissão) para a parábola alcançar cada um dos três focos de fogo; com tempo de vida menor que o tempo de voo, as gotas morrem no ar |
+| **Luz** (altar dourado) | **Iluminação de Phong** e **sombra planar** (aula 26) | Ajusta Ka, Kd, Ks e o brilho n até a esfera (iluminada pixel a pixel) igualar o Cristal Solar; depois move o Sol (luz direcional) até a sombra do obelisco, Pₛ = P − (P_y/L_y)·L, tocar a marca dourada. A partir daí o mundo ganha cor, brilho especular e sombras |
+
+Quando o Ritual da Forma ergue os reinos, os planicianos 2D ganham corpo: **aldeões 3D animados** (andar, parado
+e aceno, com animação esquelética pré-calculada pela `tools/bake_gltf.py`) passeiam pelos reinos restaurados,
+param e acenam quando Sir Lineu se aproxima e conversam com **E**.
+
+Depois dos três rituais não há cena final passiva: Sir Lineu fica **livre para passear** pelo mundo 3D restaurado,
+com fogos de artifício (partículas) sobre o castelo. Quando o jogador quiser encerrar, fala com Volumar na Praça do
+Castelo e o "FIM" aparece sobre o próprio mundo 3D.
 
 ## Como executar
 
@@ -57,7 +83,7 @@ ESC encerra a demonstração.
 
 ### Controles gerais
 - **Prólogo**: SETAS andam, ESPAÇO pula, E conversa com os aldeões
-- **Fase IX**: o MOUSE gira a câmera (fica capturado durante o jogo; M solta/prende), W/A/S/D andam (SHIFT corre), clique ou ESPAÇO lançam raios, RODA altera o FOV
+- **Fase IX**: o MOUSE gira a câmera (fica capturado durante o jogo; M solta/prende), W/A/S/D andam (SHIFT corre), clique ou ESPAÇO lançam raios, RODA altera o FOV; na Restauração, **E** abre o ritual do altar próximo e **ESC** fecha o ritual; **E** também conversa com os aldeões e, no passeio final, com Volumar (encerra a jornada)
 - **ESPAÇO / ENTER / clique**: avança os diálogos (TAB pula o diálogo)
 - **H**: pergaminho com o conceito da fase
 - **F5**: reinicia a fase
@@ -94,11 +120,12 @@ Na Fase IX o pipeline ganhou também:
 - **agrupamento de geometria estática** em blocos espaciais, para reduzir o número de chamadas;
 - **simplificação por colapso de arestas com erro quádrico** (Garland & Heckbert, `model.simplify_qem`), usada nas
   árvores: ao contrário do agrupamento de vértices, preserva troncos e galhos finos;
-- **três níveis de detalhe na vegetação**: malha completa de perto, malha simplificada a média distância e
-  **impostor** de longe (a árvore é desenhada uma vez pelo próprio pipeline em 8 ângulos e vira um *billboard*);
+- **dois níveis de detalhe na vegetação**: malha simplificada de perto e **impostor** de longe (a árvore é desenhada
+  uma vez pelo próprio pipeline e vira um *billboard*). Cada árvore usa sempre o mesmo ângulo de impostor, o tamanho
+  varia em degraus de 2% e a troca malha ↔ impostor tem histerese, para as árvores não "pularem" ao andar;
 - **descarte por visibilidade (frustum culling)**: antes de transformar os vértices de um objeto, sua esfera
   envolvente é testada contra o campo de visão (`Renderer3D.visible`); os impostores ficam em cache por tamanho e
-  nível de névoa, com no máximo 3 imagens novas por quadro, para o FPS não oscilar ao andar;
+  nível de névoa (16 níveis), para o FPS não oscilar ao andar;
 - **grama e flores procedurais** (triângulos gerados por célula do mapa), com as pontas balançando ao vento por
   deformação de vértices, e **escala não uniforme animada** nos reinos achatados (tremem a cada cristal absorvido e
   recuperam a altura quando o feitiço se desfaz);
@@ -118,6 +145,29 @@ Na Fase IX o pipeline ganhou também:
 
 Para refazer os modelos animados depois de trocar o `.glb`: `python tools/bake_gltf.py`.
 
+Na Restauração de Planícia:
+- **sistema de partículas** próprio (`engine/particles.py`), vetorizado com numpy: emissor (ponto ou caixa, taxa,
+  velocidade e direção com variação aleatória, tempo de vida), integração de Euler semi-implícito com Δt real,
+  gradiente de cor pela idade e reaproveitamento das partículas mortas. Usado nos **chafarizes** (o chafariz é uma
+  superfície de revolução), **braseiros** (fogo que sobe e fumaça que se expande), no rastro das bolas de fogo, nas
+  faíscas dos raios, na poeira da queda de Vorax e no jato d'água do Ritual da Água;
+- **modificadores** em `cg.py` (`mod_squeeze`, `mod_skew`, `mod_taper`, `mod_bend`, `apply_modifiers`);
+- **Phong por pixel** (`cg.phong_sphere`) no Ritual da Luz e **termo especular por face** no renderizador depois que o
+  Sol volta;
+- **sombras planares**: cada objeto é projetado no chão ao longo da luz e o contorno é o **fecho convexo**
+  (cadeia monótona de Andrew, `cg.convex_hull`) dos pontos projetados;
+- **mundo sem sol**: enquanto o feitiço vale, as cores são misturadas com a própria luminância e escurecidas.
+- **santuários**: montados com modelos baixados; a base é um círculo de invocação em FBX, lido por um conversor
+  próprio (`tools/bake_fbx.py`: lê o FBX ASCII, troca Z por Y, extrai o perfil dos degraus, substitui os pisos por
+  um polígono único e simplifica por erro quádrico); muros, pilares, altar, velas e estátuas são normalizados para
+  altura 1 por `tools/bake_gltf.py` e encaixados por escala não uniforme; o conjunto é posicionado por M = T·Ry
+  (a frente aponta para a praça); o chão tem altura (o perfil dos degraus do próprio modelo), calculada levando o
+  ponto às coordenadas locais do santuário (a transformação inversa); sobe-se um degrau por vez; as runas das paredes
+  são letras do Futhark antigo, ordenadas no algoritmo do pintor junto com a face onde estão gravadas;
+- **círculos mágicos**: quadros de uma folha de sprites baixada, tingidos com a cor de cada altar (o alfa vira
+  intensidade) e aplicados no chão como decal por lançamento de raios; quanto mais perto, mais "carregado" é o quadro
+  usado; a rotação é aplicada aos eixos (u, v) da textura e o brilho é somado à tela (mistura aditiva);
+
 O game loop usa **delta time**, então o movimento não depende do FPS.
 
 ## Estrutura
@@ -129,12 +179,14 @@ engine/
   cg.py                 algoritmos de Computação Gráfica
   render3d.py           pipeline 3D em software
   model.py              modelos OBJ, simplificação, LOD e modelos animados
+  particles.py          sistema de partículas (emissor, tempo de vida, Euler semi-implícito)
   ui.py                 botões, sliders, diálogos e painéis
   assets.py             sprites e fontes
   scenery.py            montagem dos cenários 2D
 scenes/
   menu.py, intro.py, ending.py
   fase1_raster.py ... fase9_camera.py
+  fase9_rituais.py      os três rituais da Restauração de Planícia
 tools/
   bake_gltf.py          leitor de glTF/GLB + skinning: pré-calcula as animações e simplifica a vegetação
 assets/                 sprites, fontes, modelos (fontes .glb em assets/models/src) e licenças
@@ -151,6 +203,13 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
 - **Demais modelos 3D** (CC0), lidos de OBJ/MTL e simplificados por `engine/model.py`:
   - Volumar: Quaternius, *RPG Characters* (Wizard), com o manto tingido de roxo e um chapéu modelado no jogo
   - Castelo, moinho, torre, casas, poço, rochas e montanhas: Kay Lousberg, *KayKit Medieval Builder Pack*
+  - Aldeões 3D animados: Kenney, *Mini Characters* (personagens glTF com esqueleto e animações; usamos andar,
+    parado e aceno), processados por `tools/bake_gltf.py`
+  - Base dos santuários: City Building Game Art, *Magic Summoning Circle* (OpenGameArt, CC0), convertido do FBX
+    por `tools/bake_fbx.py` (a textura das runas não vem no pacote; as runas brilhantes são o círculo mágico abaixo)
+  - Santuários dos altares: Kenney, *Castle Kit* (muros, recoloridos para pedra cinza) e
+    *Graveyard Kit* (pilares, altar de pedra e velas), CC0; estátuas: Zach Miller, *Anubis Statue* (Poly Pizza),
+    licença **CC-BY 3.0**; processados por `tools/bake_gltf.py` (originais em `assets/models/src/santuario`)
   - Árvores e arbustos: Quaternius (*Tree*, *Autumn Tree*, *Pine Tree Autumn*, *Tree Spiral*, *Dead Tree* e
     *Bush*, via Poly Pizza), recoloridos e simplificados por `tools/bake_gltf.py`
 - **Músicas** (CC0, OpenGameArt.org). A trilha acompanha a evolução do mundo: chiptune 8-bit, depois medieval acústico, depois orquestra e coral no 3D.
@@ -160,6 +219,6 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
   - cynicmusic: *Dramatic Boss Encounter* (batalha contra Vorax)
 - **Efeitos sonoros** (CC0, mais de 100 arquivos em `assets/sfx`, recortados e normalizados para o jogo):
   - Kenney: *RPG Audio*, *Impact Sounds*, *Interface Sounds*, *UI Audio*, *Music Jingles*, *Digital Audio* e *Sci-fi Sounds*
-  - OpenGameArt: rubberduck (*80 CC0 RPG SFX*, *100 CC0 SFX*), Julien Matthey (bola de fogo), AntumDeluge (fogo crepitando, bater de asas), Almitory (feitiço), Ogrebane (teletransporte), IgnasD (portal), themightyglider (martelo na bigorna), VishwaJai (asas do dragão), StarNinjas (rosnados), Darsycho (rugidos), Thimras (ambientes de pássaros, rio e vento), isaiah658 (pássaros), JaggedStone (ambiente de masmorra), SketchMan3 (vento), pyranostudios (whoosh)
+  - OpenGameArt: rubberduck (*80 CC0 RPG SFX*, *100 CC0 SFX*), Julien Matthey (bola de fogo), AntumDeluge (fogo crepitando, bater de asas), Almitory (feitiço), Ogrebane (teletransporte), IgnasD (portal), themightyglider (martelo na bigorna), VishwaJai (asas do dragão), StarNinjas (rosnados), Darsycho (rugidos), Thimras (ambientes de pássaros, rio e vento), isaiah658 (pássaros), JaggedStone (ambiente de masmorra), SketchMan3 (vento), pyranostudios (whoosh); círculo mágico: gfroad, *teleport circle - sprite sheet* (OpenGameArt, CC0); sussurros dos altares montados a partir de eugeneloza (*Voices of Madness*) e Nocturnal_Vanguard (*Ghostly Humming*), com eco e emenda de loop feitos em código
   - Bipes 8-bit dos pixels e fanfarra final sintetizados com numpy (`engine/audio.py`)
 - Fontes **MedievalSharp** e **Press Start 2P**, SIL Open Font License (Google Fonts)
