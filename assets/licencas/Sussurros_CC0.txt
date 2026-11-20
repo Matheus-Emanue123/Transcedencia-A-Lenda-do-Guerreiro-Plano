@@ -1,0 +1,7 @@
+assets/sfx/whisper_loop.wav - sussurros dos altares (Fase IX, Restauração de Planícia)
+
+Montado (mixagem, eco e emenda de loop feitos em código) a partir de:
+ - eugeneloza, "Voices of Madness" - OpenGameArt.org - licença CC0
+ - Nocturnal_Vanguard, "Ghostly Humming" - OpenGameArt.org - licença CC0
+
+CC0 1.0 Universal (domínio público): https://creativecommons.org/publicdomain/zero/1.0/

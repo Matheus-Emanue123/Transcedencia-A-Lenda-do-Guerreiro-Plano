@@ -146,6 +146,7 @@ class Audio:
         if not self.ok or name == self.current:
             return
         self.current = name
+        self.duck_k = 1.0                       # música nova começa sem abaixamento
         try:
             pygame.mixer.music.fadeout(400)
             pygame.mixer.music.load(os.path.join(MUSIC_DIR, self.MUSIC.get(name, '')))
@@ -153,6 +154,15 @@ class Audio:
             pygame.mixer.music.play(-1, fade_ms=1200)
         except Exception:
             pass
+
+    def duck(self, k):
+        """Abaixa a música para k (0..1) do volume normal - usado para os sussurros dos altares
+        aparecerem por cima da trilha. Só mexe no mixer quando o valor muda de verdade."""
+        k = max(0.0, min(1.0, k))
+        if not self.ok or abs(k - getattr(self, 'duck_k', 1.0)) < 0.01:
+            return
+        self.duck_k = k
+        pygame.mixer.music.set_volume(0 if self.muted else MUSIC_VOL * k)
 
     # ----------------------------------------------------------------- efeitos
     def play(self, name, vol=1.0):
@@ -219,7 +229,7 @@ class Audio:
     def toggle_mute(self):
         self.muted = not self.muted
         if self.ok:
-            pygame.mixer.music.set_volume(0 if self.muted else MUSIC_VOL)
+            pygame.mixer.music.set_volume(0 if self.muted else MUSIC_VOL * getattr(self, 'duck_k', 1.0))
             for ch in self.amb_ch:
                 ch.set_volume(0 if self.muted else AMB_VOL)
             if self.muted:
