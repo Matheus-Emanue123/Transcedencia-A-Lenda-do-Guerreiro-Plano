@@ -46,6 +46,8 @@ class Renderer3D:
         self.items = []
         self.stats = {'faces': 0, 'drawn': 0}
         self.hq = False
+        self.spec = None                # (Ks, n): termo especular de Phong por face (None = só Lambert)
+        self.dim = 0.0                  # 0..1: mundo sem sol (cores dessaturadas e escurecidas)
 
     @property
     def fog_arr(self):
@@ -248,6 +250,17 @@ class Renderer3D:
             # cor final de todas as faces de uma vez: (cor base · Lambert) misturada com a névoa
             base = self._color_array(colors)[fis[idx]] if colors is not None else np.array(color, dtype=np.float32)[None, :]
             lit = base if kl is None else np.minimum(255.0, base * kl[:, None])
+            if self.spec is not None and kl is not None:
+                # Phong especular: Is = Ks·max(0, R·V)^n, com R = 2(N·L)N - L e V = direção do observador
+                ks, sn = self.spec
+                Vd = eye - P0[idx]
+                Vd /= np.sqrt((Vd * Vd).sum(axis=1))[:, None] + 1e-9
+                ndl = nk @ self.light
+                Rr = 2 * ndl[:, None] * nk - self.light
+                sp = ks * np.clip((Rr * Vd).sum(axis=1), 0, None) ** sn
+                lit = np.minimum(255.0, lit + 255.0 * sp[:, None])
+            if self.dim:
+                lit = self._dimmed(lit)
             fcol = (lit * (1 - fog) + self.fog_arr * fog).astype(np.int32)
             near_cut = zmax > zc
             ok = ~near_cut
@@ -275,6 +288,12 @@ class Renderer3D:
                 pts = self._to_screen(np.array(poly))
                 self.items.append((layer, float(depth[jj]), 'poly', pts.tolist(), fcol[jj].tolist(), outline, 2))
 
+    def _dimmed(self, c):
+        """Mundo sem sol: mistura a cor com a sua luminância (cinza) e escurece."""
+        g = 0.8 * self.dim
+        lum = c @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+        return (c * (1 - g) + lum[:, None] * g) * (1 - 0.4 * self.dim)
+
     _carr = {}
 
     def _color_array(self, colors):
@@ -301,6 +320,11 @@ class Renderer3D:
         px = height * f * (self.rect.h / 2) / depth
         if px < 2 or px > 3000:
             return None
+        # fora da viewport: descarta ANTES de pedir a imagem (um impostor ao lado da câmera, quase no
+        # plano near, viraria uma imagem de milhares de pixels criada à toa a cada quadro)
+        R = self.rect
+        if s[0] + px * 0.6 < R.left or s[0] - px * 0.6 > R.right or s[1] - px * 0.5 > R.bottom or s[1] + px * 0.5 < R.top:
+            return None
         self.items.append((layer, depth, 'bb', (s[0], s[1]), image_fn, int(px), flip))
         return (s[0], s[1], px)
 
@@ -316,7 +340,36 @@ class Renderer3D:
             return
         self.items.append((layer, depth, 'sph', (s[0], s[1]), px, color, glow))
 
-    def decal(self, origin, u_axis, v_axis, tex, layer=0.5, light=0.95):
+    def particles(self, P, cols, sizes, layer=1.0, fogk=1.0, glow=False):
+        """Partículas: cada uma é um ponto 3D desenhado como um disco cujo raio na tela
+        diminui com a distância (projeção perspectiva). Tudo vetorizado; entram na lista do
+        pintor como os polígonos, então ficam atrás/na frente dos objetos corretamente."""
+        if len(P) == 0:
+            return
+        pc = P @ self.V[:3, :3].T + self.V[:3, 3]
+        front = pc[:, 2] < -self.near
+        if not front.any():
+            return
+        pc, cols, sizes = pc[front], cols[front], sizes[front]
+        scr = self._to_screen(pc)
+        depth = -pc[:, 2]
+        f = 1 / math.tan(math.radians(self.fov) / 2)
+        px = sizes * f * (self.rect.h / 2) / depth
+        R = self.rect
+        ok = (scr[:, 0] > R.left - px) & (scr[:, 0] < R.right + px) & (scr[:, 1] > R.top - px) & (scr[:, 1] < R.bottom + px)
+        if not ok.any():
+            return
+        scr, depth, px, cols = scr[ok], depth[ok], px[ok], cols[ok]
+        if self.dim and not glow:
+            cols = self._dimmed(cols)
+        fog = (np.clip((depth - self.fog_start) / (self.fog_end - self.fog_start), 0, self.fog_max) * fogk)[:, None]
+        c = (cols * (1 - fog) + self.fog_arr * fog).astype(np.int32)
+        n = len(depth)
+        self.items.extend(zip([layer] * n, depth.tolist(), ['pt'] * n, scr.astype(np.int32).tolist(),
+                              np.maximum(1, px).astype(np.int32).tolist(), c.tolist()))
+        self.stats['parts'] = self.stats.get('parts', 0) + n
+
+    def decal(self, origin, u_axis, v_axis, tex, layer=0.5, light=0.95, glow=False, depth_bias=0.0):
         """Imagem 2D 'deitada' num plano horizontal (y constante): mapeamento de
         textura com perspectiva correta.
 
@@ -332,7 +385,7 @@ class Renderer3D:
         front = pc[:, 2] <= zc
         if not front.any():
             return
-        depth = float(-pc[:, 2].mean())
+        depth = float(-pc[:, 2].mean()) - depth_bias    # bias: fica logo à frente do piso onde está deitado
         if front.all():
             s = self._to_screen(pc)
             x0, y0 = s.min(axis=0)
@@ -345,9 +398,9 @@ class Renderer3D:
         x1, y1 = min(self.rect.right, int(x1) + 1), min(self.rect.bottom, int(y1) + 1)
         if x1 <= x0 or y1 <= y0:
             return
-        self.items.append((layer, depth, 'decal', (x0, y0, x1, y1), o, U, Vv, tex, light))
+        self.items.append((layer, depth, 'decal', (x0, y0, x1, y1), o, U, Vv, tex, light, glow))
 
-    def _draw_decal(self, surf, box, o, U, Vv, tex, light):
+    def _draw_decal(self, surf, box, o, U, Vv, tex, light, glow=False):
         x0, y0, x1, y1 = box
         area = (x1 - x0) * (y1 - y0)
         step = 1 if area < 2500 else (2 if area < 30000 else (3 if area < 120000 else 4))
@@ -377,11 +430,17 @@ class Renderer3D:
         ti = np.clip((uu * tw).astype(np.int32), 0, tw - 1)
         tj = np.clip(((1 - vv) * th).astype(np.int32), 0, th - 1)
         texel = tex[ti, tj]                                    # amostragem (vizinho mais próximo)
+        if glow:                                   # brilho mágico: mistura aditiva com alfa suave
+            self._blit_glow(surf, x0, y0, step, ok, texel, t, light)
+            return
         vis = ok & (texel[:, :, 3] > 100)
         if not vis.any():
             return
         f = np.clip((np.where(ok, t, 0) - self.fog_start) / (self.fog_end - self.fog_start), 0, 0.85)[:, :, None]
-        col = (texel[:, :, :3].astype(np.float32) * light * (1 - f) + self.fog_arr * f).astype(np.uint8)
+        tc = np.minimum(255.0, texel[:, :, :3].astype(np.float32) * light)
+        if self.dim and not glow:                  # o que brilha por magia não perde a cor sem o Sol
+            tc = self._dimmed(tc.reshape(-1, 3)).reshape(tc.shape)
+        col = (tc * (1 - f) + self.fog_arr * f).astype(np.uint8)
         col[~vis] = KEY_COLOR                                  # transparente via colorkey
         # recorta só a região com pixels visíveis (menos área para ampliar e copiar)
         ci = np.nonzero(vis.any(axis=1))[0]
@@ -398,7 +457,28 @@ class Renderer3D:
             small.set_colorkey(KEY_COLOR)
         surf.blit(small, (x0, y0))
 
-    def line(self, a, b, color, width=1, layer=1):
+    def _blit_glow(self, surf, x0, y0, step, ok, texel, t, light):
+        """Decal luminoso: cor·alfa somada ao que já está na tela (destino + fonte, sem
+        recorte binário), então as bordas suaves da textura viram um halo de luz. A neblina
+        apaga o brilho com a distância (multiplica em vez de misturar com a cor da neblina)."""
+        a = np.where(ok, texel[:, :, 3], 0).astype(np.float32) / 255.0
+        if not (a > 0.02).any():
+            return
+        f = np.clip((np.where(ok, t, 0) - self.fog_start) / (self.fog_end - self.fog_start), 0, 0.9)
+        k = (a * (1 - f) * light)[:, :, None]
+        col = np.minimum(255.0, texel[:, :, :3].astype(np.float32) * k).astype(np.uint8)
+        hit = a > 0.02
+        ci = np.nonzero(hit.any(axis=1))[0]
+        cj = np.nonzero(hit.any(axis=0))[0]
+        i0, i1, j0, j1 = ci[0], ci[-1] + 1, cj[0], cj[-1] + 1
+        col = col[i0:i1, j0:j1]
+        small = pygame.Surface(col.shape[:2], 0, 24)
+        pygame.surfarray.blit_array(small, col)
+        if step > 1:
+            small = pygame.transform.smoothscale(small, (col.shape[0] * step, col.shape[1] * step))
+        surf.blit(small, (x0 + i0 * step, y0 + j0 * step), special_flags=pygame.BLEND_RGB_ADD)
+
+    def line(self, a, b, color, width=1, layer=1, depth=None):
         pa = np.append(np.asarray(a, dtype=float), 1.0) @ self.V.T
         pb = np.append(np.asarray(b, dtype=float), 1.0) @ self.V.T
         poly = [pa[:3], pb[:3]]
@@ -410,7 +490,8 @@ class Renderer3D:
             m = pa[:3] + (pb[:3] - pa[:3]) * t
             poly = [m, pb[:3]] if pa[2] > zc else [pa[:3], m]
         s = self._to_screen(np.array(poly))
-        depth = float(-(poly[0][2] + poly[1][2]) / 2)
+        if depth is None:                       # profundidade dada: ordena junto com a face onde está gravada
+            depth = float(-(poly[0][2] + poly[1][2]) / 2)
         self.items.append((layer, depth, 'line', (tuple(s[0]), tuple(s[1])), color, width))
 
     # --------------------------------------------------------- desenho
@@ -420,9 +501,15 @@ class Renderer3D:
         # algoritmo do pintor: camada, depois do mais distante ao mais próximo
         self.items.sort(key=lambda it: it[0] * 1e7 - it[1])
         cx0, cy0, cx1, cy1 = self.rect.left, self.rect.top, self.rect.right, self.rect.bottom
+        circle = pygame.draw.circle
         for it in self.items:
             kind = it[2]
-            if kind == 'poly':
+            if kind == 'pt':                        # partícula
+                if it[4] <= 1:
+                    surf.fill(it[5], (it[3][0], it[3][1], 2, 2))
+                else:
+                    circle(surf, it[5], it[3], it[4])
+            elif kind == 'poly':
                 pts, col, outline = it[3], it[4], it[5]
                 if it[6] == 2:                      # polígono que extrapola a viewport: recorte 2D
                     xs = [q[0] for q in pts]
