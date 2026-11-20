@@ -400,3 +400,112 @@ def hausdorff(A, B):
     B = np.asarray(B, dtype=float)
     D = np.sqrt(((A[:, None, :] - B[None, :, :]) ** 2).sum(axis=2))
     return max(D.min(axis=1).max(), D.min(axis=0).max())
+
+
+# =============================================================================
+# 8. MODIFICADORES (deformam a geometria vértice a vértice)
+# =============================================================================
+# Todos recebem os vértices (N, 3) no espaço do objeto, apoiado em y = 0, e a altura
+# de referência H. A ORDEM importa: cada modificador age sobre o resultado do anterior.
+
+def mod_squeeze(v, k, H=1.0):
+    """Squeeze/Stretch: y' = k·y e x', z' = x, z / √k (espreme-e-estica: o volume se conserva).
+    k < 1 espreme (achata e alarga); k > 1 estica. O inverso de k é 1/k."""
+    out = v.copy()
+    out[:, 1] *= k
+    out[:, [0, 2]] /= math.sqrt(k)
+    return out
+
+
+def mod_skew(v, s, H=1.0):
+    """Skew (inclinar): deslocamento proporcional à altura, x' = x + s·y. O inverso é -s."""
+    out = v.copy()
+    out[:, 0] += s * v[:, 1]
+    return out
+
+
+def mod_taper(v, t, H=1.0):
+    """Taper (afinar): escala x e z pela altura, x' = x·e^(t·y/H). O inverso é -t."""
+    out = v.copy()
+    f = np.exp(t * v[:, 1] / H)
+    out[:, 0] *= f
+    out[:, 2] *= f
+    return out
+
+
+def mod_bend(v, graus, H=1.0):
+    """Bend (curvar): a coluna vertical é enrolada num arco de raio R = H/θ em torno do eixo z:
+    a = θ·y/H,  x' = R - (R - x)·cos a,  y' = (R - x)·sen a."""
+    th = math.radians(graus)
+    if abs(th) < 1e-6:
+        return v.copy()
+    R = H / th
+    a = th * v[:, 1] / H
+    out = v.copy()
+    out[:, 0] = R - (R - v[:, 0]) * np.cos(a)
+    out[:, 1] = (R - v[:, 0]) * np.sin(a)
+    return out
+
+
+MODIFIERS = {'squeeze': mod_squeeze, 'skew': mod_skew, 'taper': mod_taper, 'bend': mod_bend}
+
+
+def apply_modifiers(v, stack, H=1.0):
+    """Aplica a pilha [(nome, parâmetro), ...] na ordem."""
+    for name, p in stack:
+        v = MODIFIERS[name](v, p, H)
+    return v
+
+
+# =============================================================================
+# 9. ILUMINAÇÃO DE PHONG E SOMBRA PLANAR
+# =============================================================================
+def phong_sphere(size, base, ka, kd, ks, n, light=(-0.45, 0.55, 0.7)):
+    """Esfera iluminada pixel a pixel pelo modelo de Phong:
+       I = Ka·La + Kd·Ld·max(0, N·L) + Ks·Ls·max(0, R·V)^n,   R = 2(N·L)N - L.
+    Retorna um array (size, size, 4) RGBA (fundo transparente)."""
+    L = normalize(light)
+    c = (np.arange(size) + 0.5) / size * 2 - 1
+    X, Y = np.meshgrid(c, -c, indexing='ij')
+    r2 = X * X + Y * Y
+    inside = r2 <= 1.0
+    Z = np.sqrt(np.clip(1 - r2, 0, 1))
+    N = np.stack([X, Y, Z], axis=-1)                   # normal da esfera unitária = o próprio ponto
+    ndl = N @ L
+    diff = np.clip(ndl, 0, None)
+    R = 2 * ndl[..., None] * N - L
+    spec = np.clip(R[..., 2], 0, None) ** n            # V = (0, 0, 1): observador olhando de frente
+    base = np.asarray(base, dtype=float)
+    col = base * (ka + kd * diff)[..., None] + 255.0 * ks * spec[..., None]
+    out = np.zeros((size, size, 4), dtype=np.uint8)
+    out[..., :3] = np.clip(col, 0, 255)
+    out[..., 3] = np.where(inside, 255, 0)
+    return out
+
+
+def planar_shadow(P, L, y0=0.0):
+    """Sombra planar: projeta os pontos P no plano y = y0 ao longo da direção da luz L
+    (vetor que aponta PARA a luz):  Pₛ = P - ((P_y - y0) / L_y) · L."""
+    P = np.asarray(P, dtype=float)
+    k = (P[:, 1] - y0) / L[1]
+    return P - k[:, None] * np.asarray(L, dtype=float)
+
+
+def convex_hull(pts):
+    """Fecho convexo 2D (cadeia monótona de Andrew), no sentido anti-horário."""
+    P = sorted(set(map(tuple, np.round(np.asarray(pts, dtype=float), 3))))
+    if len(P) <= 2:
+        return P
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for p in P:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(P):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
