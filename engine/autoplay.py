@@ -535,6 +535,158 @@ class Driver:
                 self.say(f'Vorax: {d["hp"]}/{d["max"]} de vida   -   corações: {sc.hearts}')
             yield 0
         self.pressed.clear()
+        # ------------------------------------------------ Restauração de Planícia: os três rituais
+        from scenes.fase9_camera import ALTAR_POS
+        yield lambda: sc.state == 'restore' and sc.pos[2] < -4
+        yield 0.8
+
+        def go_to(x, z, radius=2.6):
+            last, stuck, side_t, side = sc.pos.copy(), 0.0, 0.0, K.K_d
+            while math.hypot(sc.pos[0] - x, sc.pos[2] - z) > radius:
+                walking = K.K_w in self.pressed
+                self.pressed.clear()
+                if walking:
+                    stuck += self.dt
+                    if stuck > 0.6:                   # tentou andar e não saiu do lugar: obstáculo
+                        if math.hypot(*(sc.pos - last)[[0, 2]]) < 0.3:
+                            side_t = 0.8
+                            side = K.K_a if side == K.K_d else K.K_d
+                        last, stuck = sc.pos.copy(), 0.0
+                if side_t > 0:                        # contorna andando de lado (alternando o lado)
+                    side_t -= self.dt
+                    self.pressed.add(side)
+                desired = math.degrees(math.atan2(x - sc.pos[0], z - sc.pos[2]))
+                diff = nang(desired - sc.yaw)
+                if abs(diff) > 3:
+                    self.pressed.add(K.K_LEFT if diff > 0 else K.K_RIGHT)
+                if abs(diff) < 30:
+                    self.pressed.add(K.K_w)
+                if abs(sc.pitch - 2) > 2:
+                    self.pressed.add(K.K_DOWN if sc.pitch > 2 else K.K_UP)
+                yield 0
+            self.pressed.clear()
+
+        HUB = (-3.0, 3.0)                             # praça: ponto de passagem entre os santuários
+        VIA = {'forma': [], 'agua': [(20.0, -7.0), (38.0, -5.0)], 'luz': []}   # contorna o lago
+
+        def leave_shrine():
+            for kk, s in sc.shrines.items():           # saindo pela frente do santuário onde está
+                if math.hypot(sc.pos[0] - s['x'], sc.pos[2] - s['z']) < 12:
+                    yield from go_to(*s['entry'], 1.5)
+
+        def open_altar(k):
+            x, z = ALTAR_POS[k]
+            s = sc.shrines[k]
+            yield from leave_shrine()
+            yield from go_to(*HUB, 3.0)
+            for wp in VIA[k]:
+                yield from go_to(*wp, 3.0)
+            yield from go_to(*s['entry'], 1.5)
+            yield from go_to(x + s['fx'] * 1.2, z + s['fz'] * 1.2, 1.2)    # sobe os degraus até o altar
+            yield 0.3
+            self.key(K.K_e, 'e')
+            yield lambda: sc.ritual is not None
+            yield 1.4                                 # a câmera voa até o alvo
+
+        def btn(b, dur=0.5):
+            yield from self.click(b.rect.center, dur)
+
+        # Ritual da Forma (modificadores)
+        self.say('Ritual da Forma: indo até o altar roxo')
+        yield from open_altar('forma')
+        rt = sc.ritual
+        self.say('Erro proposital: desfazer o Taper primeiro (fora de ordem)...')
+        yield from btn(rt.op_buttons['taper'])
+        yield from self.slider(rt.param, 0.8)
+        yield from btn(rt.apply_b)
+        yield 1.6
+        self.say('Não restaurou: a ordem importa! Desfazendo...')
+        yield from btn(rt.undo_b)
+        yield 0.6
+        for op, val, msg in [('squeeze', 2.0, 'Último do feitiço primeiro: Stretch(k=4), inverso do Squeeze(0.25)'),
+                             ('skew', -0.5, 'Depois o inverso do Skew: Skew(-0.5)'),
+                             ('taper', 0.8, 'Por fim o inverso do Taper: Taper(+0.8)')]:
+            self.say(msg)
+            yield from btn(rt.op_buttons[op])
+            yield from self.slider(rt.param, val)
+            yield from btn(rt.apply_b)
+            yield 0.8
+        yield lambda: sc.ritual is None
+        yield 0.5
+        # Ritual da Água (partículas)
+        self.say('Ritual da Água: indo até o altar azul')
+        yield from open_altar('agua')
+        rt = sc.ritual
+        for i in range(3):
+            f = sc.vfires[i]
+            if f['hp'] <= 0:
+                continue
+            d = float(math.hypot(f['p'][0] - rt.NOZZLE[0], f['p'][2] - rt.NOZZLE[2]))
+            v0 = round(math.sqrt(d * 9.8) * 2) / 2
+            self.say(f'Foco {i + 1}: d = {d:.1f} m  ->  com 45°, v0 = √(d·g) ≈ {v0:.1f} m/s')
+            yield from btn(rt.fire_b[i])
+            yield from self.slider(rt.s_el, 45)
+            yield from self.slider(rt.s_v, v0)
+            if i == 0:
+                yield from self.slider(rt.s_L, 0.75)
+                yield from self.slider(rt.s_rate, 140)
+                self.say('Erro proposital: tempo de vida curto demais - as gotas morrem no ar')
+                yield from btn(rt.jet_b)
+                yield 2.5
+                self.say('Aumentando o tempo de vida L para 3 s')
+                yield from self.slider(rt.s_L, 3.0)
+            elif not rt.water.active:
+                yield from btn(rt.jet_b)
+            if not rt.water.active:
+                yield from btn(rt.jet_b)
+            yield lambda f=f: f['hp'] <= 0 or rt.done
+            yield 0.8
+        yield lambda: sc.ritual is None
+        yield 0.5
+        # Ritual da Luz (Phong + sombra)
+        self.say('Ritual da Luz: indo até o altar dourado')
+        yield from open_altar('luz')
+        rt = sc.ritual
+        T = rt.TARGET
+        self.say('Phong: reflexo pequeno e intenso = Ks alto e n grande; lado escuro = Ka baixo')
+        for sl, val in [(rt.s_ka, T['ka']), (rt.s_kd, T['kd']), (rt.s_ks, T['ks']), (rt.s_n, T['e'])]:
+            yield from self.slider(sl, val)
+            yield 0.3
+        yield from btn(rt.check_b)
+        yield lambda: rt.step == 2
+        yield 1.0
+        self.say('Sombra planar: Ps = P - (Py/Ly)·L  -  movendo o Sol')
+        yield from self.slider(rt.s_az, rt.SUN_T[0], 1.2)
+        yield from self.slider(rt.s_el, rt.SUN_T[1], 1.2)
+        yield lambda: sc.ritual is None
+        self.say('Planícia restaurada!')
+        # ------------------------------------------------ passeio livre: aldeões 3D e o encerramento
+        yield lambda: sc.state == 'epilogue'
+        yield 1.0
+        yield from leave_shrine()
+        self.say('Passeio livre: visitando os planicianos, que agora são 3D')
+        far_from_wizard = [v for v in sc.villagers
+                           if math.hypot(v['x'] - sc.volumar_pos[0], v['z'] - sc.volumar_pos[2]) > 8] or sc.villagers
+        v = min(far_from_wizard, key=lambda v: math.hypot(v['x'] - sc.pos[0], v['z'] - sc.pos[2]))
+        yield from go_to(v['x'], v['z'], 3.0)
+        yield 1.2
+        self.say(f'Conversando com {v["name"]} (E)')
+        self.key(K.K_e, 'e')
+        yield 1.0
+        self.say('Admirando o mundo 3D restaurado: sombras, brilho e fogos de artifício')
+        for _ in range(int(4.0 / max(self.dt, 1e-3))):
+            self.pressed.clear()
+            self.pressed.add(K.K_LEFT)
+            yield 0
+        self.pressed.clear()
+        self.say('Voltando à praça para encerrar a jornada com Volumar')
+        yield from go_to(sc.volumar_pos[0], sc.volumar_pos[2], 2.4)
+        yield 0.5
+        self.key(K.K_e, 'e')
+        yield lambda: sc.end_t is not None
+        yield 5.0
+        self.finished = True
+        self.key(K.K_SPACE, ' ')
 
     # ------------------------------------------------------------ final
     def s_ending(self, sc):
