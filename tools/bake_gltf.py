@@ -68,6 +68,7 @@ NCOMP = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}
 class GLB:
     def __init__(self, path):
         b = open(path, 'rb').read()
+        self.dir = os.path.dirname(os.path.abspath(path))
         magic, _ver, length = struct.unpack('<4sII', b[:12])
         if magic != b'glTF':
             raise ValueError('não é um arquivo .glb')
@@ -241,10 +242,13 @@ class Scene:
 
 
 def load_texture(g, tex_index):
-    """Imagem embutida no .glb (bufferView com um PNG/JPEG) -> array (largura, altura, 3)."""
+    """Imagem da textura -> array (largura, altura, 3). Pode vir embutida no .glb (bufferView com um
+    PNG/JPEG) ou num arquivo externo indicado por "uri" (caminho relativo ao .glb)."""
     import io
     import pygame
     img = g.json['images'][g.json['textures'][tex_index]['source']]
+    if 'bufferView' not in img:
+        return pygame.surfarray.array3d(pygame.image.load(os.path.join(g.dir, img['uri'])))
     bv = g.json['bufferViews'][img['bufferView']]
     data = g.bin[bv.get('byteOffset', 0):bv.get('byteOffset', 0) + bv['byteLength']]
     return pygame.surfarray.array3d(pygame.image.load(io.BytesIO(data)))
@@ -494,6 +498,45 @@ STATIC = [   # (origem, destino, faces hi, faces lo, recolor, folhagem de dois l
     ('bush', 'bush', 110, 44, by_material({'Green': (70, 136, 60)}), False),
 ]
 
+# ------------------------------------------------------------ santuários da Restauração (Fase IX)
+def stone(mat, c):
+    """Arenito do Castle Kit -> pedra cinza-azulada (mesma família do Graveyard Kit)."""
+    g = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+    return (int(g * 0.80), int(g * 0.84), int(g * 0.95))
+
+
+def bake_piece(src, dst, hi, lo, recolor=None, yaw=0.0, center=None):
+    """Peça de cenário -> .npz com altura 1, apoiada no chão (y = 0) e centrada no plano XZ.
+    O jogo escala cada eixo para a medida que quer (escala não uniforme).
+    yaw: gira a peça para a frente ficar em +z; center: ponto (x, z) do modelo original que vira a
+    origem (por padrão, o centro da caixa envolvente)."""
+    from engine import model as MDL
+    v, f, c, m = static_mesh(src, recolor)
+    if center is None:
+        lo_, hi_ = v.min(axis=0), v.max(axis=0)
+        center = ((lo_[0] + hi_[0]) / 2, (lo_[2] + hi_[2]) / 2)
+    v = v - np.array([center[0], 0.0, center[1]])
+    a = np.radians(yaw)
+    R = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+    v = v @ R.T
+    v[:, 1] -= v[:, 1].min()
+    v /= v[:, 1].max()
+    vh, fh, ch = MDL.simplify_qem(v, f, c, hi) if len(f) > hi else (v, f, c)
+    vl, fl, cl = MDL.simplify_qem(v, f, c, lo) if len(f) > lo else (v, f, c)
+    MDL.save_npz(dst, vh, fh, ch, vl, fl, cl)
+    print(f'{os.path.basename(dst)}: {len(f)} faces -> hi {len(fh)}, lo {len(fl)}')
+
+
+# Kenney Castle Kit e Graveyard Kit (CC0); estátua de Anúbis de Zach Miller (Poly Pizza, CC-BY 3.0).
+# A base de cada santuário (o círculo de invocação, em FBX) é convertida por tools/bake_fbx.py.
+SANTUARIO = [   # (origem em assets/models/src/santuario, destino, faces hi, faces lo, recolor, yaw, centro)
+    ('castelo/wall', 'sant_muro', 178, 80, stone, 0.0, None),
+    ('cemiterio/pillar-square', 'sant_pilar', 178, 60, None, 0.0, None),
+    ('cemiterio/altar-stone', 'sant_altar', 166, 60, None, 0.0, None),
+    ('cemiterio/candle-multiple', 'sant_velas', 162, 50, None, 0.0, None),
+    ('anubis', 'sant_estatua', 560, 170, None, -90.0, (-0.12, 0.0)),               # olha para +x no original
+]
+
 # (origem .glb, destino .npz, opções de bake)
 MANIFEST = [
     ('assets/models/src/vorax_dragon.glb', 'assets/models/vorax_anim.npz',
@@ -508,12 +551,19 @@ def pack_faces(d, pre, faces, cols):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) >= 3:
+    if len(sys.argv) == 2 and sys.argv[1] == 'santuario':      # só as peças dos santuários
+        for src, dst, hi, lo, recolor, yaw, cen in SANTUARIO:
+            bake_piece(os.path.join(ROOT, 'assets/models/src/santuario', src + '.glb'),
+                       os.path.join(ROOT, 'assets/models', dst + '.npz'), hi, lo, recolor, yaw, cen)
+    elif len(sys.argv) >= 3:
         bake(sys.argv[1], sys.argv[2])
     else:                                  # sem argumentos: refaz todos os modelos do jogo
         for src, dst, opts in MANIFEST:
             print(src)
             bake(os.path.join(ROOT, src), os.path.join(ROOT, dst), **opts)
+        for src, dst, hi, lo, recolor, yaw, cen in SANTUARIO:
+            bake_piece(os.path.join(ROOT, 'assets/models/src/santuario', src + '.glb'),
+                       os.path.join(ROOT, 'assets/models', dst + '.npz'), hi, lo, recolor, yaw, cen)
         for src, dst, hi, lo, recolor, two in STATIC:
             bake_static(os.path.join(ROOT, 'assets/models/src', src + '.glb'),
                         os.path.join(ROOT, 'assets/models', dst + '.npz'), hi, lo, recolor, two_sided=two)
