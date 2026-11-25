@@ -31,8 +31,12 @@ def main():
         from scenes import PHASES
         i = max(1, min(len(PHASES), int(sys.argv[1]))) - 1
         game.run(lambda g: PHASES[i](g))
-    else:
+    elif '--sem-abertura' in sys.argv:
         game.run(lambda g: menu.Menu(g))
+    else:
+        # abre com "A Lenda" (pergaminho em sépia); ESPAÇO/ESC/clique pula para o menu
+        from scenes import abertura
+        game.run(lambda g: abertura.Abertura(g))
 
 
 if __name__ == '__main__':
