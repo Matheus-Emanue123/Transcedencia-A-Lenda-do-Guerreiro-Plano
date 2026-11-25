@@ -88,6 +88,7 @@ class Audio:
         'menu': 'menu.mp3', 'fase1': 'fase1.mp3', 'fase2': 'fase2.mp3', 'fase3': 'fase3.mp3',
         'fase4': 'fase4.mp3', 'fase6': 'fase6.mp3', 'fase7': 'fase7.ogg', 'fase9': 'fase9.mp3',
         'boss': 'boss.wav', 'ending': 'ending.mp3',
+        'abertura': 'abertura.ogg',      # Trevor Lentz - 'Of Stone (Strings Loop)' (CC-BY 4.0)
     }
 
     def __init__(self):
@@ -100,6 +101,8 @@ class Audio:
         self.last_pick = {}
         self.amb_names = []
         self.loop_name = None
+        # volumes ajustáveis pelo jogador (0..1), multiplicam os volumes-base acima
+        self.vol = {'master': 1.0, 'music': 1.0, 'sfx': 1.0, 'amb': 1.0}
         try:
             if not pygame.mixer.get_init():
                 pygame.mixer.init(SR, -16, 2, 512)
@@ -141,6 +144,32 @@ class Audio:
             except Exception:
                 pass
 
+    # ----------------------------------------------------------------- volumes
+    def music_vol(self):
+        return 0.0 if self.muted else MUSIC_VOL * self.vol['master'] * self.vol['music']
+
+    def sfx_vol(self):
+        return 0.0 if self.muted else SFX_VOL * self.vol['master'] * self.vol['sfx']
+
+    def amb_vol(self):
+        return 0.0 if self.muted else AMB_VOL * self.vol['master'] * self.vol['amb']
+
+    def set_volumes(self, **kw):
+        """Atualiza os volumes (master, music, sfx, amb; 0..1) e aplica na hora no que está tocando."""
+        for k, v in kw.items():
+            if k in self.vol:
+                self.vol[k] = max(0.0, min(1.0, float(v)))
+        self._apply()
+
+    def _apply(self):
+        if not self.ok:
+            return
+        pygame.mixer.music.set_volume(self.music_vol() * getattr(self, 'duck_k', 1.0))
+        for ch in self.amb_ch:
+            ch.set_volume(self.amb_vol())
+        if self.loop_name:
+            self.loop_ch.set_volume(self.sfx_vol() * VOL.get(self.loop_name, 1.0) * getattr(self, 'loop_k', 1.0))
+
     # ------------------------------------------------------------------ música
     def music(self, name):
         if not self.ok or name == self.current:
@@ -150,7 +179,7 @@ class Audio:
         try:
             pygame.mixer.music.fadeout(400)
             pygame.mixer.music.load(os.path.join(MUSIC_DIR, self.MUSIC.get(name, '')))
-            pygame.mixer.music.set_volume(0 if self.muted else MUSIC_VOL)
+            pygame.mixer.music.set_volume(self.music_vol())
             pygame.mixer.music.play(-1, fade_ms=1200)
         except Exception:
             pass
@@ -162,11 +191,11 @@ class Audio:
         if not self.ok or abs(k - getattr(self, 'duck_k', 1.0)) < 0.01:
             return
         self.duck_k = k
-        pygame.mixer.music.set_volume(0 if self.muted else MUSIC_VOL * k)
+        pygame.mixer.music.set_volume(self.music_vol() * k)
 
     # ----------------------------------------------------------------- efeitos
     def play(self, name, vol=1.0):
-        if not self.ok or self.muted:
+        if not self.ok or self.muted or self.sfx_vol() <= 0:
             return None
         grp = self.groups.get(name)
         if not grp:
@@ -181,7 +210,7 @@ class Audio:
         self.last_pick[name] = idx
         snd = grp[idx]
         base = re.sub(r'_\d+$', '', name)
-        snd.set_volume(max(0.0, min(1.0, SFX_VOL * VOL.get(base, 1.0) * vol)))
+        snd.set_volume(max(0.0, min(1.0, self.sfx_vol() * VOL.get(base, 1.0) * vol)))
         return snd.play()
 
     def ok_jingle(self):
@@ -205,7 +234,7 @@ class Audio:
         for i, n in enumerate(names):
             grp = self.groups.get(n)
             if grp:
-                self.amb_ch[i].set_volume(0 if self.muted else AMB_VOL)
+                self.amb_ch[i].set_volume(self.amb_vol())
                 self.amb_ch[i].play(grp[0], loops=-1, fade_ms=1500)
 
     def loop(self, name, on, vol=1.0):
@@ -216,7 +245,8 @@ class Audio:
             if self.loop_name != name:
                 self.loop_ch.play(self.groups[name][0], loops=-1, fade_ms=150)
                 self.loop_name = name
-            self.loop_ch.set_volume(SFX_VOL * VOL.get(name, 1.0) * vol)
+            self.loop_k = vol
+            self.loop_ch.set_volume(self.sfx_vol() * VOL.get(name, 1.0) * vol)
         elif self.loop_name:
             self.loop_ch.fadeout(250)
             self.loop_name = None
@@ -229,9 +259,7 @@ class Audio:
     def toggle_mute(self):
         self.muted = not self.muted
         if self.ok:
-            pygame.mixer.music.set_volume(0 if self.muted else MUSIC_VOL * getattr(self, 'duck_k', 1.0))
-            for ch in self.amb_ch:
-                ch.set_volume(0 if self.muted else AMB_VOL)
+            self._apply()
             if self.muted:
                 self.stop_loop()
         return self.muted

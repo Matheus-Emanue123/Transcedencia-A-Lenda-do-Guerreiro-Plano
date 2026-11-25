@@ -44,6 +44,10 @@ class Game:
         # configurações persistentes (gravadas junto do progresso em save.json)
         self.settings = self.progress.setdefault('settings', {})
         self.settings.setdefault('gfx', 'bonito')        # 'bonito' ou 'simples'
+        for k, v in (('vol_master', 100), ('vol_music', 100), ('vol_sfx', 100), ('vol_amb', 100)):
+            self.settings.setdefault(k, v)                 # volumes em % (0..100)
+        self.settings.setdefault('muted', False)
+        self.apply_audio()
         self.show_fps = False
         self.driver = None          # piloto automático (modo demonstração)
 
@@ -68,6 +72,14 @@ class Game:
     def set_setting(self, key, value):
         self.settings[key] = value
         self.save()
+
+    def apply_audio(self):
+        """Passa os volumes salvos (0..100 %) para o mixer."""
+        st = self.settings
+        self.audio.set_volumes(master=st['vol_master'] / 100, music=st['vol_music'] / 100,
+                               sfx=st['vol_sfx'] / 100, amb=st['vol_amb'] / 100)
+        if self.audio.muted != bool(st.get('muted')):
+            self.audio.toggle_mute()
 
     def save(self):
         try:
@@ -108,7 +120,8 @@ class Game:
                 elif e.type == pygame.KEYDOWN and e.key == pygame.K_F3:
                     self.show_fps = not self.show_fps
                 elif e.type == pygame.KEYDOWN and e.key == pygame.K_F2:
-                    self.audio.toggle_mute()
+                    self.settings['muted'] = self.audio.toggle_mute()
+                    self.save()
                 elif self.driver and not self.driver.accept_real(e):
                     continue
                 elif self._fade_dir == 0:
