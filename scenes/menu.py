@@ -1,12 +1,14 @@
 """Menu principal: título, seleção de fases, configurações e créditos."""
 import math
+import random
 import numpy as np
 import pygame
 
 from engine.core import Scene, W, H
-from engine.assets import text, text_block
-from engine.ui import C, Button, panel
+from engine.assets import text, text_block, font
+from engine.ui import C, Button, Slider, panel
 from engine import cg, audio
+from engine.runes import RuneTitle
 
 NOMES = [
     ('I', 'O Mundo de Pixels', 'Rasterização (Bresenham, Ponto Médio)'),
@@ -32,7 +34,7 @@ CREDITOS = (
     " • Dragão Vorax: Cethiel - 'Dragon - Fully Animated' (CC0) - OpenGameArt.org\n"
     " • Músicas (CC0, OpenGameArt.org): RandomMind ('Kings Feast', 'The Bard's Tale', 'The Old Tower Inn', "
     "'Medieval Exploration', 'Market Day', 'Rejoicing'), cesisco ('Fantasy Choir'), legoluft ('Atmospheric Puzzles') "
-    "e cynicmusic ('Dramatic Boss Encounter').\n"
+    "e cynicmusic ('Dramatic Boss Encounter'); abertura: Trevor Lentz ('Of Stone', CC-BY 4.0).\n"
     " • Efeitos sonoros (CC0): Kenney (RPG Audio, Impact, Interface, UI Audio, Music Jingles, Digital Audio, "
     "Sci-fi Sounds) e OpenGameArt: rubberduck, Julien Matthey, AntumDeluge, Almitory, Ogrebane, IgnasD, "
     "themightyglider, VishwaJai, StarNinjas, Darsycho, Thimras, isaiah658, JaggedStone, SketchMan3, pyranostudios, eugeneloza e Nocturnal_Vanguard (sussurros).\n"
@@ -41,7 +43,7 @@ CREDITOS = (
     "castelo, moinho, casas e montanhas - Kay Lousberg (KayKit Medieval Builder Pack); árvores e arbustos - "
     "Quaternius (via Poly Pizza); aldeões animados - Kenney (Mini Characters); santuários - City Building Game Art (Magic Summoning Circle) e Kenney (Castle Kit, Graveyard Kit).\n"
     " • Estátuas de Anúbis: Zach Miller - 'Anubis Statue' (CC-BY 3.0, Poly Pizza). Círculo mágico: gfroad - "
-    "'teleport circle' (CC0, OpenGameArt.org).\n"
+    "'teleport circle' (CC0, OpenGameArt.org). Narração da abertura: voz 'Eliel' (ElevenLabs).\n"
     " • Fontes: MedievalSharp (Wojciech Kalinowski) e Press Start 2P (CodeMan38) - SIL Open Font License\n"
 )
 
@@ -69,10 +71,28 @@ class Menu(Scene):
         ]
         self.gfx_buttons = []
         for i, (key, lab, _) in enumerate(self.gfx_cards):
-            b = Button((W // 2 - 470 + i * 480, 230, 460, 230), '', (lambda k=key: self.set_gfx(k)))
+            b = Button((W // 2 - 470 + i * 480, 240, 460, 230), '', (lambda k=key: self.set_gfx(k)))
             b.key = key
             self.gfx_buttons.append(b)
-        self.fps_button = Button((W // 2 - 170, 500, 340, 50), '', self.toggle_fps)
+        self.fps_button = Button((W // 2 - 170, 505, 340, 50), '', self.toggle_fps)
+        # abas da tela de configurações
+        self.tab = 'gfx'
+        self.tab_buttons = []
+        for i, (key, lab) in enumerate((('gfx', 'Gráficos'), ('audio', 'Áudio'))):
+            b = Button((W // 2 - 210 + i * 220, 128, 200, 42), lab, (lambda k=key: self.set_tab(k)), size=22)
+            b.key = key
+            self.tab_buttons.append(b)
+        # aba de áudio: um slider por categoria (valores em %, salvos em save.json)
+        st = game.settings
+        sx, sw = W // 2 - 260, 520
+        self.vol_sliders = []
+        for i, (key, lab) in enumerate((('vol_master', 'Volume geral'), ('vol_music', 'Música'),
+                                        ('vol_sfx', 'Efeitos sonoros'), ('vol_amb', 'Sons ambientes'))):
+            sl = Slider((sx, 256 + i * 70, sw, 16), lab, 0, 100, st.get(key, 100), step=5, fmt='{:.0f}%',
+                        on_change=(lambda v, k=key: self.set_volume(k, v)))
+            self.vol_sliders.append(sl)
+        self.mute_button = Button((sx, 516, 250, 44), '', self.toggle_mute, size=20)
+        self.test_button = Button((sx + sw - 250, 516, 250, 44), 'Testar efeito', self.test_sfx, size=20)
         self.phase_buttons = []
         done = set(game.progress.get('done', []))
         for i, (num, nome, conc) in enumerate(NOMES):
@@ -84,10 +104,62 @@ class Menu(Scene):
         self.back = Button((W // 2 - 110, H - 80, 220, 48), 'Voltar', lambda: self.set_mode('main'), hotkey=pygame.K_ESCAPE)
         self.cube_v, self.cube_e = cg.cube_edges()
         self.stars = [((i * 7919) % W, (i * 104729) % H, (i % 3) + 1) for i in range(140)]
+        # título que nasce em runas e vai se decifrando até o português
+        self.title = RuneTitle('TRANSCENDÊNCIA', (W // 2, 110), 84, C['gold'])
+        # entrada em sequência: título (runas) -> subtítulo -> personagens -> botões
+        self.intro = 0.0                       # segundos desde que o título terminou de se formar
+        sub = 'A Lenda do Cavaleiro Plano'
+        self.sub_img = font(32).render(sub, True, C['parch'])
+        self.sub_sh = font(32).render(sub, True, (0, 0, 0))
+
+    @staticmethod
+    def _ease(t):
+        t = max(0.0, min(1.0, t))
+        return t * t * (3 - 2 * t)
+
+    @staticmethod
+    def _faded(img, k):
+        if k >= 1:
+            return img
+        img = img.copy()
+        img.set_alpha(int(255 * k))
+        return img
+
+    def _draw_faded_button(self, surf, b, k, dy=0):
+        """Desenha o botão numa superfície à parte e compõe com opacidade k (alpha blending)."""
+        r = b.rect
+        tmp = pygame.Surface((r.w + 8, r.h + 12), pygame.SRCALPHA)
+        b.rect = r.move(-r.x + 4, -r.y + 4)
+        b.draw(tmp)
+        b.rect = r
+        tmp.set_alpha(int(255 * k))
+        surf.blit(tmp, (r.x - 4, r.y - 4 + dy))
 
     def set_mode(self, m):
         audio.sfx('book_open' if m == 'credits' else ('ui_back' if m == 'main' else 'page'))
+        if self.mode == 'settings' and m != 'settings':
+            self.game.save()                    # volumes mudam a cada arrasto; grava só ao sair
+            audio.ambience([])
+        if m == 'settings':
+            self.set_tab('gfx', quiet=True)
         self.mode = m
+
+    def set_tab(self, key, quiet=False):
+        if key != self.tab and not quiet:
+            audio.sfx('page')
+        self.tab = key
+        # na aba de áudio toca um vento baixinho, para dar para ouvir o slider de ambiente
+        audio.ambience(['amb_wind'] if key == 'audio' else [])
+
+    def set_volume(self, key, v):
+        self.game.settings[key] = int(v)
+        self.game.apply_audio()
+
+    def toggle_mute(self):
+        self.game.settings['muted'] = self.game.audio.toggle_mute()
+
+    def test_sfx(self):
+        audio.sfx(random.choice(('magic_chime', 'spell', 'gem', 'bell', 'powerup')))
 
     def _preview(self, surf, rect, hq):
         """Vorax girando, desenhado pelo pipeline 3D na qualidade do cartão (comparação lado a lado)."""
@@ -115,8 +187,31 @@ class Menu(Scene):
         return len(faces)
 
     def draw_settings(self, surf):
-        text(surf, 'Configurações', (W // 2, 90), 48, C['gold'], center=True)
-        text(surf, 'Qualidade gráfica', (W // 2, 170), 26, C['parch'], center=True)
+        text(surf, 'Configurações', (W // 2, 80), 48, C['gold'], center=True)
+        for b in self.tab_buttons:
+            b.selected = b.key == self.tab
+            b.draw(surf)
+        if self.tab == 'audio':
+            self.draw_audio(surf)
+        else:
+            self.draw_gfx(surf)
+        self.back.draw(surf)
+
+    def draw_audio(self, surf):
+        r = pygame.Rect(W // 2 - 320, 196, 640, 418)
+        panel(surf, r, alpha=235)
+        for sl in self.vol_sliders:
+            sl.draw(surf)
+        muted = self.game.audio.muted
+        self.mute_button.label = 'Som: ' + ('desligado' if muted else 'ligado')
+        self.mute_button.color = (120, 42, 36) if muted else None
+        self.mute_button.draw(surf)
+        self.test_button.draw(surf)
+        text(surf, 'F2 liga/desliga o som em qualquer tela. As escolhas ficam salvas.',
+             (W // 2, 590), 16, C['dim'], center=True)
+
+    def draw_gfx(self, surf):
+        text(surf, 'Qualidade gráfica', (W // 2, 205), 26, C['parch'], center=True)
         cur = self.game.settings.get('gfx', 'bonito')
         for b, (key, lab, desc) in zip(self.gfx_buttons, self.gfx_cards):
             sel = key == cur
@@ -133,8 +228,7 @@ class Menu(Scene):
         self.fps_button.label = 'Mostrar FPS: ' + ('sim' if self.game.show_fps else 'não')
         self.fps_button.draw(surf)
         text(surf, 'A qualidade vale para as cenas 3D (Fases VIII e IX e o final). F3 mostra o FPS em qualquer tela.',
-             (W // 2, 580), 16, C['dim'], center=True)
-        self.back.draw(surf)
+             (W // 2, 585), 16, C['dim'], center=True)
 
     def set_gfx(self, key):
         if self.game.settings.get('gfx') != key:
@@ -160,18 +254,42 @@ class Menu(Scene):
     def sair(self):
         self.game.running = False
 
+    # tempos da entrada (contados a partir do título formado)
+    CHAR_T, CHAR_D = 0.0, 0.8                  # personagens
+    BTN_T, BTN_STEP, BTN_D = 0.7, 0.13, 0.45   # botões, um depois do outro
+
+    @property
+    def intro_done(self):
+        return self.intro >= self.BTN_T + self.BTN_STEP * (len(self.buttons) - 1) + self.BTN_D
+
     def handle(self, e):
+        if self.mode == 'main' and not self.intro_done:
+            # qualquer tecla ou clique durante a entrada pula direto para o menu pronto
+            if e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                self.title.finish()
+                self.intro = 99.0
+            return
         if self.mode == 'main':
             for b in self.buttons:
                 b.handle(e)
+            if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and self.title.hit(e.pos):
+                self.title.restart()            # clicar no título reencanta as runas
         elif self.mode == 'select':
             for b in self.phase_buttons:
                 b.handle(e)
             self.back.handle(e)
         elif self.mode == 'settings':
-            for b in self.gfx_buttons:
+            for b in self.tab_buttons:
                 b.handle(e)
-            self.fps_button.handle(e)
+            if self.tab == 'audio':
+                for sl in self.vol_sliders:
+                    sl.handle(e)
+                self.mute_button.handle(e)
+                self.test_button.handle(e)
+            else:
+                for b in self.gfx_buttons:
+                    b.handle(e)
+                self.fps_button.handle(e)
             self.back.handle(e)
         else:
             self.back.handle(e)
@@ -180,6 +298,9 @@ class Menu(Scene):
 
     def update(self, dt):
         self.t += dt
+        self.title.update(dt)
+        if self.title.formed >= 1:
+            self.intro += dt
 
     def _bg(self, surf):
         surf.fill((12, 10, 22))
@@ -206,17 +327,35 @@ class Menu(Scene):
     def draw(self, surf):
         self._bg(surf)
         if self.mode == 'main':
-            text(surf, 'TRANSCENDÊNCIA', (W // 2, 110), 84, C['gold'], center=True)
-            text(surf, 'A Lenda do Cavaleiro Plano', (W // 2, 182), 32, C['parch'], center=True)
-            knight = self.assets.sprite('knight', 6)
-            wiz = self.assets.sprite('wizard', 6, flip=True)
-            surf.blit(knight, (W // 2 - 340, 360 + 6 * math.sin(self.t * 3)))
-            surf.blit(wiz, (W // 2 + 244, 360 + 6 * math.sin(self.t * 3 + 1)))
-            drg = self.assets.dragon_img(150)
-            surf.blit(drg, (W - drg.get_width() - 30, H - 190 + 8 * math.sin(self.t * 1.3)))
-            for b in self.buttons:
-                b.draw(surf)
-            text(surf, 'Trabalho Final de Computação Gráfica - CEFET-MG', (W // 2, H - 26), 16, C['dim'], center=True)
+            self.title.draw(surf)
+            a = int(255 * self.title.formed)
+            if a > 0:
+                r = self.sub_img.get_rect(center=(W // 2, 182))
+                self.sub_sh.set_alpha(a)
+                self.sub_img.set_alpha(a)
+                surf.blit(self.sub_sh, (r.x + 2, r.y + 2))
+                surf.blit(self.sub_img, r)
+            # personagens: deslizam das laterais (e o dragão de baixo) aparecendo aos poucos
+            k = self._ease((self.intro - self.CHAR_T) / self.CHAR_D)
+            if k > 0:
+                knight = self._faded(self.assets.sprite('knight', 6), k)
+                wiz = self._faded(self.assets.sprite('wizard', 6, flip=True), k)
+                surf.blit(knight, (W // 2 - 340 - 80 * (1 - k), 360 + 6 * math.sin(self.t * 3)))
+                surf.blit(wiz, (W // 2 + 244 + 80 * (1 - k), 360 + 6 * math.sin(self.t * 3 + 1)))
+                drg = self._faded(self.assets.dragon_img(150), k)
+                surf.blit(drg, (W - drg.get_width() - 30, H - 190 + 60 * (1 - k) + 8 * math.sin(self.t * 1.3)))
+            # botões: sobem e aparecem um de cada vez
+            for i, b in enumerate(self.buttons):
+                k = self._ease((self.intro - self.BTN_T - i * self.BTN_STEP) / self.BTN_D)
+                if k >= 1:
+                    b.draw(surf)
+                elif k > 0:
+                    self._draw_faded_button(surf, b, k, dy=24 * (1 - k))
+            k = self._ease((self.intro - self.BTN_T - len(self.buttons) * self.BTN_STEP) / self.BTN_D)
+            if k > 0:
+                img = font(16).render('Trabalho Final de Computação Gráfica - CEFET-MG', True, C['dim'])
+                img.set_alpha(int(255 * k))
+                surf.blit(img, img.get_rect(center=(W // 2, H - 26)))
         elif self.mode == 'select':
             text(surf, 'Selecionar Fase', (W // 2, 90), 48, C['gold'], center=True)
             for b in self.phase_buttons:

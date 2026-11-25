@@ -212,7 +212,8 @@ class Driver:
             self.say('Demonstração concluída! (ESC para sair do modo demo)')
             return
         self.say('Abrindo o jogo...')
-        yield 1.5
+        yield lambda: sc.intro_done          # deixa o título, os personagens e os botões aparecerem
+        yield 0.5
         yield from self.move(sc.buttons[2].rect.center, 0.6)
         yield 0.4
         self.say('Iniciando a jornada')
