@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+trailer/rec/
+trailer/dl_*/
+trailer/*.mp4
+trailer/*.wav
