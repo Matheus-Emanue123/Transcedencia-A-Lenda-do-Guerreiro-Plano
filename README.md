@@ -68,6 +68,19 @@ python main.py
 
 Para ir direto a uma fase (útil na apresentação): `python main.py 7`.
 
+**Abertura "A Lenda"**: ao iniciar, um pergaminho em sépia conta o que aconteceu antes do jogo: os cinco deuses
+antigos e suas Artes (Origo/Ponto, Lineia/Reta, Croma/Cor, Bézia/Curva e Lúmen/Luz), a revolta de Lúmen, o castigo
+que o transformou no dragão Vorax, a vingança contra os outros quatro, o achatamento de Planícia e a profecia do Cavaleiro
+Plano. A narração pode ser gravada em `assets/voz/` (veja `ROTEIRO_ABERTURA.md`). Tudo é
+desenhado na hora: pinceladas são curvas de Bézier com espessura variável, o reino é o pipeline 3D com névoa
+branca e contorno de tinta, e um pós-processamento multiplica a luminância por uma rampa de tinta sobre um papel
+procedural. O Vorax é pintado a pincel a partir da própria ilustração do jogo (`engine/ink.py`: contorno por
+marching squares, simplificação de Douglas-Peucker e suavização de Chaikin) e, no achatamento, o modelo 3D da
+Fase IX atravessa o reino. ESPAÇO, ESC ou clique pulam; `python main.py --sem-abertura` vai direto ao menu.
+
+**Áudio**: em *Menu → Configurações → Áudio* há volumes separados (geral, música, efeitos, ambiente) e o botão de
+mudo (F2 em qualquer tela); tudo fica salvo em `save.json`.
+
 **Qualidade gráfica**: em *Menu → Configurações* o jogador escolhe gráficos **Simplificados** (malhas reduzidas,
 mais FPS) ou **Bonitos** (malhas completas, detalhe alto até longe, luz hemisférica e bordas suavizadas). O painel
 mostra o Vorax animado nas duas qualidades lado a lado. A escolha fica gravada em `save.json` e vale para as cenas
@@ -184,7 +197,7 @@ engine/
   assets.py             sprites e fontes
   scenery.py            montagem dos cenários 2D
 scenes/
-  menu.py, intro.py, ending.py
+  abertura.py, menu.py, intro.py, ending.py
   fase1_raster.py ... fase9_camera.py
   fase9_rituais.py      os três rituais da Restauração de Planícia
 tools/
@@ -217,6 +230,8 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
   - cesisco: *Fantasy Choir 1 e 2* (VI e IX)
   - legoluft: *Atmospheric Puzzles* (VII–VIII)
   - cynicmusic: *Dramatic Boss Encounter* (batalha contra Vorax)
+  - Trevor Lentz: *Of Stone (Strings Loop)* (abertura "A Lenda") - CC-BY 4.0
+- **Narração da abertura**: voz *Eliel*, gerada com ElevenLabs (texto em `ROTEIRO_ABERTURA.md`)
 - **Efeitos sonoros** (CC0, mais de 100 arquivos em `assets/sfx`, recortados e normalizados para o jogo):
   - Kenney: *RPG Audio*, *Impact Sounds*, *Interface Sounds*, *UI Audio*, *Music Jingles*, *Digital Audio* e *Sci-fi Sounds*
   - OpenGameArt: rubberduck (*80 CC0 RPG SFX*, *100 CC0 SFX*), Julien Matthey (bola de fogo), AntumDeluge (fogo crepitando, bater de asas), Almitory (feitiço), Ogrebane (teletransporte), IgnasD (portal), themightyglider (martelo na bigorna), VishwaJai (asas do dragão), StarNinjas (rosnados), Darsycho (rugidos), Thimras (ambientes de pássaros, rio e vento), isaiah658 (pássaros), JaggedStone (ambiente de masmorra), SketchMan3 (vento), pyranostudios (whoosh); círculo mágico: gfroad, *teleport circle - sprite sheet* (OpenGameArt, CC0); sussurros dos altares montados a partir de eugeneloza (*Voices of Madness*) e Nocturnal_Vanguard (*Ghostly Humming*), com eco e emenda de loop feitos em código
