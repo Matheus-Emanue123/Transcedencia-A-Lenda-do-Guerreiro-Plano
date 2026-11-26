@@ -353,7 +353,7 @@ class Menu(Scene):
                     self._draw_faded_button(surf, b, k, dy=24 * (1 - k))
             k = self._ease((self.intro - self.BTN_T - len(self.buttons) * self.BTN_STEP) / self.BTN_D)
             if k > 0:
-                img = font(16).render('Trabalho Final de Computação Gráfica - CEFET-MG', True, C['dim'])
+                img = font(16).render('Trabalho Final de Computação Gráfica - UFCI-MG', True, C['dim'])
                 img.set_alpha(int(255 * k))
                 surf.blit(img, img.get_rect(center=(W // 2, H - 26)))
         elif self.mode == 'select':
