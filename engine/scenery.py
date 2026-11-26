@@ -34,21 +34,37 @@ def ground(surf, assets, y, rows=2, scale=3, top='grass', fill='grass2', rnd=Non
             surf.blit(assets.sprite(name, scale), (x, y + r * s))
 
 
-def house(surf, assets, x, y, roof='red', w=3, scale=3):
-    """Casa com telhado: (x,y) = canto inferior esquerdo."""
+def roof_part(color, i, w, low=False):
+    """Nome do tile de telhado da coluna i (ponta esquerda, meio ou ponta direita)."""
+    base = 'roof_' + color + ('_low' if low else '')
+    if i == 0:
+        return base + '_l'
+    if i == w - 1:
+        return base + '_r'
+    return base
+
+
+def house(surf, assets, x, y, roof='red', w=3, scale=3, wall=('house_win', 'house_door')):
+    """Casa com telhado de 2 linhas: (x,y) = canto inferior esquerdo."""
     s = 16 * scale
-    roof_n = 'roof_red' if roof == 'red' else 'roof_blue'
-    top_n = 'roof_red_top' if roof == 'red' else 'roof_blue_top'
+    color = 'red' if roof == 'red' else 'blue'
     for i in range(w):
-        name = 'house_door' if i == w // 2 else 'house_win'
+        name = wall[1] if i == w // 2 else wall[0]
         surf.blit(assets.sprite(name, scale), (x + i * s, y - s))
-        surf.blit(assets.sprite(roof_n, scale), (x + i * s, y - 2 * s))
-    surf.blit(assets.sprite(top_n, scale), (x + (w // 2) * s, y - 3 * s))
+        surf.blit(assets.sprite(roof_part(color, i, w, low=True), scale), (x + i * s, y - 2 * s))
+        surf.blit(assets.sprite(roof_part(color, i, w), scale), (x + i * s, y - 3 * s))
+
+
+TREE_TOPS = {'tree': 'tree_top', 'tree_autumn': 'tree_autumn_top'}
 
 
 def tree(surf, assets, x, y, kind='tree', scale=3):
     img = assets.sprite(kind, scale)
-    surf.blit(img, img.get_rect(midbottom=(x, y)))
+    r = img.get_rect(midbottom=(x, y))
+    surf.blit(img, r)
+    if kind in TREE_TOPS:                      # árvore alta: desenha a copa no tile de cima
+        top = assets.sprite(TREE_TOPS[kind], scale)
+        surf.blit(top, top.get_rect(midbottom=(x, r.top)))
 
 
 def castle(surf, assets, x, y, w=6, h=4, scale=3, gate=True):

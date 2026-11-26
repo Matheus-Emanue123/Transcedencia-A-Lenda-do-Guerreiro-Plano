@@ -16,7 +16,7 @@ import pygame
 from engine.core import Scene, W, H
 from engine.assets import text
 from engine.ui import C, Dialog, panel
-from engine import audio
+from engine import audio, scenery
 
 GREEN = (90, 255, 120)
 G_MID = (40, 150, 64)
@@ -167,16 +167,22 @@ class Intro(Scene):
                 col = G_MID if y == GROUND else G_DIM
                 pygame.draw.rect(w, col, (x + 1, y + 1, CELL - 2, CELL - 2))
 
-        def house(x, roof='roof_red', top='roof_red_top', width=3):
+        def house(x, roof='roof_red', top=None, width=3):
+            # telhado em 2 linhas (alta + baixa), com pontas esquerda/direita
             for i in range(width):
                 part = 'house_door' if i == width // 2 else 'house_win'
+                end = '_l' if i == 0 else '_r' if i == width - 1 else ''
                 w.blit(self.spr(part), (x + i * T, GROUND - T))
-                w.blit(self.spr(roof), (x + i * T, GROUND - 2 * T))
-            w.blit(self.spr(top), (x + (width // 2) * T, GROUND - 3 * T))
+                w.blit(self.spr(roof + '_low' + end), (x + i * T, GROUND - 2 * T))
+                w.blit(self.spr(roof + end), (x + i * T, GROUND - 3 * T))
 
         def tree(x, kind='tree'):
             img = self.spr(kind)
-            w.blit(img, img.get_rect(midbottom=(x, GROUND + 4)))
+            r = img.get_rect(midbottom=(x, GROUND + 4))
+            w.blit(img, r)
+            if kind in scenery.TREE_TOPS:          # árvore alta: copa no tile de cima
+                top = self.spr(scenery.TREE_TOPS[kind])
+                w.blit(top, top.get_rect(midbottom=(x, r.top)))
 
         # casa/quartel de Lineu
         for i in range(3):

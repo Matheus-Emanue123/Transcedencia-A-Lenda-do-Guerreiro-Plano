@@ -13,7 +13,7 @@ import pygame
 from engine.core import Phase, W, H
 from engine.assets import text, text_block
 from engine.ui import C, Button, TextInput, panel, parchment
-from engine import cg, audio
+from engine import cg, audio, scenery
 
 PX = 812
 
@@ -160,7 +160,15 @@ class Fase5(Phase):
                 y = rect.y + (i * 6271) % rect.h
                 pygame.draw.circle(surf, (200, 200, 230), (x, y), 1)
         else:
-            parchment(surf, rect)
+            # mapa verde (floresta): fundo verde com manchas de mata mais escura
+            pygame.draw.rect(surf, (96, 150, 70), rect, border_radius=6)
+            old_clip = surf.get_clip()
+            surf.set_clip(rect)                       # as manchas não podem vazar para fora do mapa
+            rnd = random.Random(7)
+            for _ in range(70):
+                cx, cy = rect.x + rnd.randint(0, rect.w), rect.y + rnd.randint(0, rect.h)
+                pygame.draw.circle(surf, (80, 132, 58), (cx, cy), rnd.randint(10, 34))
+            surf.set_clip(old_clip)
         clip = surf.get_clip()
         surf.set_clip(rect)
         f = lambda p: cg.sru_to_srd(p[0], p[1], win, vp)
@@ -170,14 +178,14 @@ class Fase5(Phase):
                 x = math.ceil(win[0] / g) * g
                 while x <= win[1]:
                     xd, _ = f((x, win[2]))
-                    pygame.draw.line(surf, (190, 165, 120), (xd, rect.top), (xd, rect.bottom))
+                    pygame.draw.line(surf, (60, 100, 45), (xd, rect.top), (xd, rect.bottom))
                     if R['labels']:
                         text(surf, f'{x}', (xd + 3, rect.bottom - 20), 14, C['ink'], kind='mono', shadow=False)
                     x += g
                 y = math.ceil(win[2] / g) * g
                 while y <= win[3]:
                     _, yd = f((win[0], y))
-                    pygame.draw.line(surf, (190, 165, 120), (rect.left, yd), (rect.right, yd))
+                    pygame.draw.line(surf, (60, 100, 45), (rect.left, yd), (rect.right, yd))
                     if R['labels']:
                         text(surf, f'{y}', (rect.x + 4, yd + 2), 14, C['ink'], kind='mono', shadow=False)
                     y += g
@@ -193,11 +201,13 @@ class Fase5(Phase):
             for p in FEATURES['forest']:
                 img = self.assets.sprite('tree_pine', sc)
                 surf.blit(img, img.get_rect(center=f(p)))
-            img = self.assets.sprite('castle_top', sc + 1)
-            surf.blit(img, img.get_rect(center=f(FEATURES['castle'])))
+            cs = max(1, sc // 2)                      # castelo completo (muralha + portão), centrado
+            cx, cy = f(FEATURES['castle'])
+            scenery.castle(surf, self.assets, cx - 32 * cs, cy + 16 * cs, w=4, h=1, scale=cs)
+            hs = max(1, sc // 3)                      # casinhas completas (telhado de 2 linhas + parede)
             for p in FEATURES['village']:
-                img = self.assets.sprite('roof_red_top', sc)
-                surf.blit(img, img.get_rect(center=f(p)))
+                hx, hy = f(p)
+                scenery.house(surf, self.assets, hx - 16 * hs, hy + 24 * hs, 'red', w=2, scale=hs)
             if self.ri >= 2:
                 img = self.assets.sprite('pillar', sc)
                 surf.blit(img, img.get_rect(center=f(FEATURES['tower'][0])))
