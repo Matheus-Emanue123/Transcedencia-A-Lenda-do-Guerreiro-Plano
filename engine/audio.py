@@ -73,13 +73,22 @@ def note(n):
     return 440.0 * 2 ** ((n - 69) / 12)
 
 
+TICKS = 12            # tiques dos controles deslizantes: um tom por faixa de valor
+
+
 def build_synth():
-    return {
+    d = {
         'pixel': tone(660, 0.03, 'square', 0.12, 60),
         'pixel2': tone(990, 0.03, 'square', 0.12, 60),
         'victory': seq(*[tone(note(n), 0.14, 'square', 0.3, 6) for n in (67, 72, 76, 79, 76, 79)],
                        tone(note(84), 0.8, 'square', 0.3, 3)),
     }
+    # tique de controle deslizante: senoide curta (25 ms) e suave, com um pouco da oitava acima para soar
+    # como um clique de madeira; o tom sobe com o valor (de 660 Hz a ~1320 Hz)
+    for i in range(TICKS):
+        f = 660.0 * 2 ** (i / (TICKS - 1))
+        d[f'tick{i}'] = tone(f, 0.025, 'sine', 0.22, 140, attack=0.002) + tone(2 * f, 0.025, 'sine', 0.05, 200, attack=0.002)
+    return d
 
 
 # --------------------------------------------------------------------------
@@ -277,6 +286,20 @@ def get():
 
 def sfx(name, vol=1.0):
     return get().play(name, vol)
+
+
+_tick_t = [0.0]
+
+
+def tick(t=0.5):
+    """Tique curto de ajuste (sliders, raio, distância): t em 0..1 escolhe o tom. No máximo um a cada
+    40 ms - arrastando rápido, os tiques não se amontoam num zumbido."""
+    now = time.perf_counter()
+    if now - _tick_t[0] < 0.04:
+        return None
+    _tick_t[0] = now
+    i = int(round(max(0.0, min(1.0, t)) * (TICKS - 1)))
+    return get().play(f'tick{i}', 0.8)
 
 
 def music(name):

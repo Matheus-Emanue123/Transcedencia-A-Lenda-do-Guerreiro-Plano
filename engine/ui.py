@@ -111,9 +111,12 @@ class Slider:
         v = max(self.vmin, min(self.vmax, v))
         if abs(v - self.value) > 1e-9:
             self.value = v
-            audio.sfx('ui_scroll')
+            audio.tick(self.frac())
             if self.on_change:
                 self.on_change(v)
+
+    def frac(self):
+        return (self.value - self.vmin) / (self.vmax - self.vmin) if self.vmax != self.vmin else 0.0
 
     def handle(self, e):
         hit = self.rect.inflate(16, 24)
@@ -130,7 +133,7 @@ class Slider:
             v = max(self.vmin, min(self.vmax, self.value + e.y * self.step))
             if v != self.value:
                 self.value = v
-                audio.sfx('ui_scroll')
+                audio.tick(self.frac())
                 if self.on_change:
                     self.on_change(v)
             return True

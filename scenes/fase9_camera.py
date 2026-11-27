@@ -11,7 +11,7 @@ Derrotado, Vorax deixa três marcas no mundo, desfeitas na RESTAURAÇÃO DE PLAN
 por três rituais (ver fase9_rituais.py): Modificadores, Sistemas de Partículas e
 Iluminação/Sombra.
 
-Técnicas: modelos OBJ/glTF simplificados + LOD, back-face culling, algoritmo do
+Técnicas: modelos OBJ/glTF simplificados (uma malha fixa por objeto), back-face culling, algoritmo do
 pintor, Lambert + névoa, mapeamento de textura com perspectiva correta (os
 reinos 2D no chão), animação esquelética pré-calculada (Vorax - ver
 tools/bake_gltf.py), vegetação procedural (grama e flores com balanço de
@@ -21,6 +21,7 @@ achatados recuperando a altura).
 import math
 import os
 import random
+from collections import Counter
 import numpy as np
 import pygame
 
@@ -39,6 +40,10 @@ CASTLE = np.array([0.0, 0.0, 30.0])
 LAKES = [(24.0, 4.0, 10.5, 7.5), (38.0, 80.0, 11.0, 7.0)]      # centro x, z e semi-eixos
 ALTARS = [(-80.0, 14.0), (80.0, 70.0), (0.0, 124.0)]           # onde estão os Cristais Dimensionais
 EYE_H = 1.8
+# santuários: aresta máxima das faces de cada peça (as maiores são subdivididas, ver shrine_mesh). O muro
+# precisa de faces pequenas (as estátuas ficam encostadas nele).
+SHRINE_MAX_EDGE = {'muro': 1.2}
+ZBUF_DIST = {True: 24.0, False: 12.0}   # personagens mais perto que isso (gráficos bonitos / simplificados) usam z-buffer
 VOLUMAR_POS = np.array([4.0, 0.0, -22.0])
 DRAGON_SCALE = 9.0
 STRETCH = 2.8          # alongamento anamórfico: o desenho no chão fica legível da altura dos olhos
@@ -86,8 +91,87 @@ VILLAGER_LINES = [
     'Ainda estou me acostumando: quando eu me afasto, as coisas ficam menores. É a tal da perspectiva?',
     'Viva Sir Lineu, o cavaleiro que aprendeu Computação Gráfica!',
 ]
-FOG_LEVELS = 16       # degraus de névoa dos impostores (6 dava saltos de cor visíveis)
 FLOWERS = [(250, 242, 230), (250, 212, 64), (232, 72, 84), (190, 112, 232), (255, 150, 190)]
+
+
+# Degraus do círculo de invocação (raio externo, altura do piso), de fora para dentro. A malha da
+# base e a altura do chão em que o jogador pisa (ground_y) saem desta mesma tabela.
+DAIS_STEPS = [(6.15, 0.38), (5.55, 0.68), (4.65, 0.90), (3.30, 1.125)]
+DAIS_BIN = 0.15          # largura das faixas de raio do perfil usado por ground_y
+
+
+def dais_profile():
+    """Perfil (raio, altura) em faixas de DAIS_BIN: altura do piso em cada faixa de raio."""
+    pr = np.arange(0.0, DAIS_STEPS[0][0] - 1e-6, DAIS_BIN)
+    ph = np.array([max(h for R, h in DAIS_STEPS if R > r + 1e-6) for r in pr])
+    return pr, ph
+
+
+def dais_mesh(sats, col, n=40, seed=3):
+    """Base do santuário como SUPERFÍCIE DE REVOLUÇÃO: cada degrau é um espelho (parede vertical) e
+    um piso em anel, gerados girando o perfil em n setores. Os círculos menores são crescentes (só a
+    parte fora do disco principal, para não haver dois pisos no mesmo plano) com parede própria.
+    Tudo fechado: sem frestas para a grama aparecer.
+
+    A orientação de cada face é conferida pela normal (produto vetorial): se não aponta para fora
+    (ou para cima), a ordem dos vértices é invertida - o back-face culling depende disso."""
+    rnd = random.Random(seed)
+    V, F, C = [], [], []
+
+    def face(pts, want, k=1.0):
+        p = [np.asarray(q, dtype=float) for q in pts]
+        nrm = np.cross(p[1] - p[0], p[-1] - p[0]) if len(p) == 3 else np.cross(p[2] - p[0], p[3] - p[1])
+        if np.dot(nrm, want) < 0:
+            p = p[::-1]
+        b = len(V)
+        V.extend(tuple(q) for q in p)
+        F.append(tuple(range(b, b + len(p))))
+        v = rnd.randint(-6, 6)                     # cada laje com um tom levemente diferente
+        C.append(tuple(int(max(0, min(255, c * k + v))) for c in col))
+
+    def u(a):
+        return math.cos(a), math.sin(a)
+
+    def in_sat(x, z):
+        return any(math.hypot(x - sx, z - sz) < sr - 0.05 for sx, sz, sr, _ in sats)
+
+    ang = [2 * math.pi * i / n for i in range(n + 1)]
+    up = (0.0, 1.0, 0.0)
+    prev = 0.0
+    for k, (R, h) in enumerate(DAIS_STEPS):
+        Rin = DAIS_STEPS[k + 1][0] if k + 1 < len(DAIS_STEPS) else R * 0.5
+        for i in range(n):
+            (c0, s0), (c1, s1) = u(ang[i]), u(ang[i + 1])
+            cm, sm = u((ang[i] + ang[i + 1]) / 2)
+            if not (k == 0 and in_sat(R * cm, R * sm)):    # o degrau de baixo some sob os círculos menores
+                face([(R * c0, prev, R * s0), (R * c1, prev, R * s1), (R * c1, h, R * s1), (R * c0, h, R * s0)],
+                     (cm, 0.0, sm), 0.9)
+            face([(R * c0, h, R * s0), (R * c1, h, R * s1), (Rin * c1, h, Rin * s1), (Rin * c0, h, Rin * s0)], up)
+            if k == len(DAIS_STEPS) - 1:               # centro do piso de cima (leque)
+                face([(0.0, h, 0.0), (Rin * c0, h, Rin * s0), (Rin * c1, h, Rin * s1)], up, 1.04)
+        prev = h
+    R0 = DAIS_STEPS[0][0]
+    for sx, sz, sr, sh in sats:
+        d = math.hypot(sx, sz)
+        tc = math.atan2(sz, sx)
+        cc = (R0 * R0 - d * d - sr * sr) / (2 * sr)      # C·u(φ) = cc na interseção com o disco principal
+        al = math.acos(max(-1.0, min(1.0, cc / d)))
+        K = 16
+        P = []
+        for j in range(K + 1):
+            a = tc - al + 2 * al * j / K
+            P.append((sx + sr * math.cos(a), sz + sr * math.sin(a)))
+        # a borda interna entra um pouco no disco: o anel de n setores é feito de cordas, que ficam
+        # dentro do círculo exato - sem isso sobraria uma fresta entre o crescente e o degrau
+        Ri = R0 * math.cos(math.pi / n) - 0.04
+        Q = [(x * Ri / math.hypot(x, z), z * Ri / math.hypot(x, z)) for x, z in P]
+        for j in range(K):
+            (x0, z0), (x1, z1) = P[j], P[j + 1]
+            (q0x, q0z), (q1x, q1z) = Q[j], Q[j + 1]
+            face([(q0x, sh, q0z), (q1x, sh, q1z), (x1, sh, z1), (x0, sh, z0)], up)
+            mx, mz = (x0 + x1) / 2 - sx, (z0 + z1) / 2 - sz
+            face([(x0, 0.0, z0), (x1, 0.0, z1), (x1, sh, z1), (x0, sh, z0)], (mx, 0.0, mz), 0.9)
+    return MDL.Model(np.array(V), F, C)
 
 
 def surf_to_rgba(s):
@@ -113,7 +197,8 @@ class Fase9(Phase):
         "Pipeline deste mundo, escrito do zero: vértice (SRO) -> Model -> SRU -> View(lookAt) -> recorte near -> "
         "Projeção -> divisão por w (SRN) -> Viewport (SRD).\n"
         "Modelos OBJ/glTF (representação por faces) simplificados (agrupamento de vértices e colapso de arestas com "
-        "erro quádrico), com nível de detalhe (LOD) pela distância. Visibilidade: back-face culling + pintor. "
+        "erro quádrico), fundidos em blocos estáticos. Visibilidade: back-face culling + pintor (renderização por software) "
+        "ou Z-buffer na GPU (renderização acelerada). "
         "Iluminação: Lambert + névoa. A grama balança por deformação de vértices.\n"
         "Os reinos achatados são TEXTURAS 2D mapeadas no chão com perspectiva correta (um raio por pixel). "
         "Vorax é animado por ESQUELETO: cada vértice segue até 4 ossos com pesos (v' = Σ wᵢ·Gᵢ·Bᵢ⁻¹·v). As poses são "
@@ -134,20 +219,19 @@ class Fase9(Phase):
     outro = []
 
     def setup(self):
-        self.r = Renderer3D(VIEW, fov=65, near=0.15, far=400)
+        self.hq = self.game.hq                 # qualidade gráfica escolhida nas Configurações
+        self.r = self.make_renderer()          # GPU (Z-buffer) ou software (pintor), ver make_renderer
         self.r.fog_color = (182, 200, 228)
         self.r.fog_start, self.r.fog_end = 45, 150
         self.r.fog_max = 0.93                  # no fim da névoa os objetos quase somem: dá para não desenhá-los
         self.r.light = cg.normalize((0.55, 0.62, 0.55))
         self.r.ambient = 0.42
-        self.hq = self.game.hq                 # qualidade gráfica escolhida nas Configurações
         self.r.hq = self.hq
-        self.lod_far = 46 if self.hq else 20   # distância em que os blocos trocam para a malha simplificada
+        # Sem troca de malha pela distância (LOD) no cenário: cada objeto tem UMA malha, sempre a mesma.
+        # As trocas (malha completa <-> simplificada <-> impostor) faziam árvores e casas mudarem de
+        # forma e de tamanho enquanto o jogador andava. O custo fica baixo porque o cenário parado é
+        # fundido em blocos (uma chamada por bloco) e a névoa corta o que está longe.
         self.grass_r = 30 if self.hq else 17   # até onde a grama é desenhada
-        self.veg_hi = 22 if self.hq else 10    # vegetação: malha completa até aqui...
-        self.veg_lo = 36 if self.hq else 22    # ...malha simplificada até aqui, e depois vira impostor (sprite)
-        self._imp, self._imp_fog, self._imp_cache = {}, {}, {}
-        self._imp_pixels, self._imp_budget = 0, 24
         self.pos = np.array([0.0, EYE_H, -30.0])
         self.yaw = 0.0          # 0 = olhando para +z
         self.pitch = 4.0
@@ -191,15 +275,88 @@ class Fase9(Phase):
         self.volumar_pos = VOLUMAR_POS.copy()
         self.end_t = None
         self.firework_t = 2.0
+        if self.gpu:
+            self.prewarm_gpu()
+
+    # ------------------------------------------------------------- renderizador
+    @property
+    def gpu(self):
+        return getattr(self.r, 'gpu', False)
+
+    def prewarm_gpu(self):
+        """Desenha 2 quadros fora da tela ainda no carregamento: o driver compila os shaders e a geometria
+        sobe para a GPU aqui, e não no primeiro quadro do jogo (que travava ~0,6 s na Iris Xe)."""
+        scratch = self.game.screen.copy()
+        grab, vis = pygame.event.get_grab(), pygame.mouse.get_visible()
+        try:
+            for _ in range(2):
+                self.on_draw(scratch)
+        except Exception as e:                       # sem GPU utilizável: segue no software desde já
+            if self.gpu:
+                self.fallback_software(e)
+        pygame.event.set_grab(grab)
+        pygame.mouse.set_visible(vis)
+        self._grabbed = grab
+
+    def make_renderer(self):
+        """Configurações -> Renderização: 'gpu' (padrão) usa o GPURenderer3D (engine/render_gpu.py, Z-buffer na
+        GPU); 'software' usa o Renderer3D (pintor, tudo na CPU). Se a GPU não puder ser usada (ModernGL ausente,
+        sem OpenGL 3.3, falha do driver), a fase continua com o Renderer3D e avisa o jogador."""
+        self.render_note = None
+        st = self.game.settings
+        if st.get('render', 'gpu') == 'gpu':
+            try:
+                from engine.render_gpu import GPURenderer3D
+                return GPURenderer3D(VIEW, fov=65, near=0.15, far=400, samples=st.get('msaa', 0))
+            except Exception as e:
+                self.render_note = 'GPU indisponível: usando o renderizador por software'
+                print('[Fase IX]', self.render_note, '-', e)
+                self.toast(self.render_note, None, 4.0)
+        return Renderer3D(VIEW, fov=65, near=0.15, far=400)
+
+    def fallback_software(self, err):
+        """Erro da GPU durante o jogo: troca para o Renderer3D sem perder o estado da câmera e da luz."""
+        old = self.r
+        r = Renderer3D(VIEW, fov=old.fov, near=old.near, far=old.far)
+        for k in ('fog_color', 'fog_start', 'fog_end', 'fog_max', 'light', 'ambient', 'hq', 'spec', 'dim'):
+            setattr(r, k, getattr(old, k))
+        r.V, r.eye = old.V, old.eye
+        try:
+            old.release()
+        except Exception:
+            pass
+        self.r = r
+        self.render_note = 'Erro na GPU: a fase continua no renderizador por software'
+        print('[Fase IX]', self.render_note, '-', err)
+        self.toast(self.render_note, C['red'], 4.0)
+
+    def close(self):
+        """Ao sair da fase (Game troca de cena): libera os recursos da GPU e esvazia os caches de classe do
+        Renderer3D, que guardavam referências às malhas desta fase depois que ela já tinha saído."""
+        if self.gpu:
+            self.r.release()
+        Renderer3D._group_cache.clear()
+        Renderer3D._carr.clear()
 
     # ------------------------------------------------------------------ mundo
     def build_world(self):
         rnd = random.Random(11)
-        L = MDL.load
+        clean = {}
+
+        def L(name):
+            """Modelos do cenário; as construções passam por remove_debris (tira tábuas soltas, cacos e
+            cercas que a simplificação deixou em pedaços)."""
+            if name == 'pine':                   # o pinheiro é procedural (ver pine_mesh)
+                return self.veg_model('pine')
+            if name in ('house', 'mill', 'castle', 'watchtower'):
+                if name not in clean:
+                    clean[name] = MDL.remove_debris(MDL.load(name))
+                return clean[name]
+            return MDL.load(name)
         self.props = []          # (modelo, matriz, (x, z), cull)
         self.colliders = []      # (x, z, raio)
         self.flat = []           # construções 3D esmagadas pelo feitiço (escala Y animada)
-        self.veg = []            # árvores e arbustos (malha de perto, impostor de longe)
+        self.veg = []            # árvores e arbustos (desenhados nos blocos estáticos, ver build_chunks)
 
         def add(name, x, z, s, ry=0.0, sy=None, col=0.0, cull=True, y=0.0):
             m = L(name)
@@ -295,7 +452,9 @@ class Fase9(Phase):
             add('mountain', 176 * math.cos(a), 44 + 176 * math.sin(a), rnd.uniform(44, 60), ry=rnd.uniform(0, 360))
         self.build_chunks()
         self.build_grass(rnd)
-        self.ritual_castle = next(f for f in self.flat if f['m'] is MDL.load('castle'))
+        if self.gpu:
+            self.r.set_grass(self.grass)            # grama numa malha só; o vento balança no shader
+        self.ritual_castle = next(f for f in self.flat if f['m'] is L('castle'))
         # pessoas 2D andando nos reinos achatados
         self.people = []
         for ki, kg in enumerate(self.kingdoms):
@@ -349,12 +508,19 @@ class Fase9(Phase):
     def build_decor(self):
         """Chafarizes e braseiros com partículas. O chafariz é uma SUPERFÍCIE DE REVOLUÇÃO (um perfil
         girado em torno do eixo Y, como na Fase VIII); o braseiro também."""
-        basin = [(0, 0), (2.5, 0), (2.7, 0.75), (2.35, 0.8), (2.25, 0.4), (0.42, 0.4), (0.34, 1.55), (0.95, 1.7),
-                 (1.0, 1.85), (0.82, 1.9), (0.18, 1.8), (0.12, 2.05), (0, 2.1)]
-        self.fountain_mesh = cg.revolution(basin, 14)
-        self.fountain_water = cg.revolution([(0, 0), (2.25, 0), (2.25, 0.02), (0, 0.02)], 14)
+        # A água faz parte do PERFIL da bacia (antes era um disco à parte sobre o fundo da bacia, e o pintor às
+        # vezes desenhava o fundo por cima dela). Assim a malha é uma superfície fechada, desenhada só pelo
+        # lado de fora (back-face culling), sem faces escondidas que possam "furar" a água.
+        WATER_Y = 0.62
+        basin = [(0, 0), (2.5, 0), (2.7, 0.75), (2.35, 0.8), (2.25, WATER_Y), (1.3, WATER_Y), (0.405, WATER_Y),
+                 (0.34, 1.55), (0.95, 1.7), (1.0, 1.85), (0.82, 1.9), (0.18, 1.8), (0.12, 2.05), (0, 2.1)]
+        water = {4, 5}                                     # segmentos do perfil que são água
+        seg = 16
+        self.fountain_mesh = self.revolve(basin, seg)
+        self.fountain_cols = [(90, 150, 215) if k % (len(basin) - 1) in water else (172, 168, 160)
+                              for k in range(len(self.fountain_mesh[1]))]
         bowl = [(0, 0), (0.32, 0), (0.12, 0.85), (0.5, 1.05), (0.72, 1.42), (0.62, 1.45), (0.42, 1.18), (0, 1.15)]
-        self.brazier_mesh = cg.revolution(bowl, 10)
+        self.brazier_mesh = self.revolve(bowl, 10)
         self.decor = []
         for i, (x, z) in enumerate([(0.0, 9.0), (16.0, 84.0)]):
             em = [PX.fountain((x, 2.1, z), seed=10 + i, basin=0.62)]
@@ -403,11 +569,24 @@ class Fase9(Phase):
             self.decor.append({'kind': 'brazier', 'x': x, 'z': z, 'em': em})
             self.colliders.append((x, z, 0.8))
 
+    @staticmethod
+    def revolve(profile, seg):
+        """Superfície de revolução com as normais para FORA. O perfil começa no eixo, no chão, e vai para
+        fora: a primeira face tem de apontar para baixo; se não apontar, todas são invertidas (a ordem dos
+        vértices define o lado da face, e o back-face culling depende disso)."""
+        v, f = cg.revolution(profile, seg)
+        P = v[list(f[0])]
+        n = np.cross(P[2] - P[0], P[3] - P[1])
+        if n[1] > 0:
+            f = [tuple(reversed(face)) for face in f]
+        return v, f
+
     # ================================================================ SANTUÁRIOS
     def build_shrines(self):
         """Cada altar fica num santuário montado com MODELOS BAIXADOS:
-        - base: o "Magic Summoning Circle" (City Building Game Art, OpenGameArt, CC0), convertido do FBX por
-          tools/bake_fbx.py - plataforma redonda em degraus com três círculos menores e esferas de luz;
+        - base: segue o "Magic Summoning Circle" (City Building Game Art, OpenGameArt, CC0), convertido do FBX
+          por tools/bake_fbx.py - plataforma redonda em degraus com três círculos menores e esferas de luz. A
+          malha é refeita aqui como superfície de revolução (dais_mesh), fechada, com os mesmos degraus;
         - muro com ameias do Castle Kit (Kenney, CC0, recolorido para pedra cinza), pilares, altar de pedra e
           velas do Graveyard Kit (Kenney, CC0) e estátuas de Anúbis (Zach Miller, Poly Pizza, CC-BY 3.0).
         As peças do Kenney chegam com altura 1 e são encaixadas por escala NÃO UNIFORME:
@@ -417,10 +596,16 @@ class Fase9(Phase):
         H = SHRINE_H
         self.sp = {n: MDL.load('sant_' + n) for n in ('circulo', 'muro', 'pilar', 'altar', 'velas', 'estatua')}
         d = np.load(os.path.join(ASSETS, 'models', 'sant_circulo.npz'))
-        self.dais_prof = (d['prof_r'], d['prof_h'])         # perfil dos degraus: altura por faixa de raio
         self.dais_sats = [tuple(float(x) for x in row) for row in d['sats']]   # (x, z, raio, altura) locais
-        self.dais_main = float(d['prof_r'][-1] + d['prof_r'][1] - d['prof_r'][0])
         orbs_local = d['orbs']
+        # o FBX convertido tinha frestas entre os degraus (a grama aparecia por elas): a base é refeita
+        # aqui como superfície de revolução, com o mesmo perfil e os mesmos círculos menores
+        self.sp['circulo'] = dais_mesh(self.dais_sats, Counter(self.sp['circulo'].cols).most_common(1)[0][0])
+        self.dais_prof = dais_profile()                      # perfil dos degraus: altura por faixa de raio
+        self.dais_main = DAIS_STEPS[0][0]
+        # velas: o modelo chega com cor de barro (pareciam sacos); cera clara e chama no pavio
+        self.sp['velas'] = self.recolor(self.sp['velas'], lambda c: (255, 176, 70) if c[0] - c[2] > 100 else
+                                        (min(255, int(c[0] * 1.06)), c[0], int(c[0] * 0.86)))
 
         def fit(name, w, h, dd, x, y, z, ry=0.0):
             m = self.sp[name]
@@ -473,8 +658,9 @@ class Fase9(Phase):
                                   (-3.0, 0, WZ + 0.7, 4.4), (3.0, 0, WZ + 0.7, 4.4)]:   # guardiões junto ao muro
                 statues.append(M @ cg.T3(lx, ly, lz) @ cg.S3(h, h, h))
             eyes = np.vstack([eyes_local @ Ms[:3, :3].T + Ms[:3, 3] for Ms in statues])
-            # runas: (centro local, eixo u, eixo v, normal, centro da face da parede - para ordenar no pintor)
-            spots = [((x0, y0, WZ + 0.36), (1, 0, 0), (0, 1, 0), (0, 0, 1), (0, 2.6, WZ + 0.32))
+            # runas: (centro local, eixo u, eixo v, normal, centro da face da parede - para ordenar no pintor;
+            # None = muro, cuja face foi subdividida: cada traço é ancorado no pedaço que fica atrás dele)
+            spots = [((x0, y0, WZ + 0.36), (1, 0, 0), (0, 1, 0), (0, 0, 1), None)
                      for y0 in (2.3, 3.5) for x0 in np.linspace(-4.6, 4.6, 8)]
             for sgn in (-1, 1):
                 spots += [((sgn * 6.4, y0, -6.2 + 0.47), (1, 0, 0), (0, 1, 0), (0, 0, 1), (sgn * 6.4, 2.0, -6.2 + 0.45))
@@ -486,7 +672,7 @@ class Fase9(Phase):
                 glyph = rr.choice(FUTHARK)
                 segs = [(c + u * a[0] + v * a[1], c + u * b[0] + v * b[1])
                         for stroke in glyph for a, b in zip(stroke, stroke[1:])]
-                walls.append({'p': W(c), 'n': W(np.array(nrm, float)) - M[:3, 3], 'fc': W(fc),
+                walls.append({'p': W(c), 'n': W(np.array(nrm, float)) - M[:3, 3], 'fc': None if fc is None else W(fc),
                               'segs': [(W(a), W(b)) for a, b in segs]})
             col = ALTAR_COL[k]
             flames = []
@@ -495,7 +681,35 @@ class Fase9(Phase):
                 em.set_colors(((0, (255, 255, 255)), (0.3, col), (1, tuple(v // 4 for v in col))))
                 em.glow = True
                 flames.append(em)
-            self.shrines[k] = {'x': x, 'z': z, 'yaw': yaw, 'fx': fx, 'fz': fz, 'M': M, 'parts': parts,
+            # malhas de desenho já no SRU, com as faces grandes subdivididas (pintor mais preciso: sem
+            # isso o muro, visto de lado, era pintado por cima das estátuas encostadas nele)
+            # As peças fixas são fundidas numa malha só (uma chamada ao renderizador); as velas, pequenas,
+            # ficam à parte para deixarem de ser desenhadas de longe.
+            # (a subdivisão do muro é um remendo do pintor: com o Z-buffer da GPU não é feita)
+            pieces = [self.shrine_mesh(m, Mw, max_edge=None if self.gpu else SHRINE_MAX_EDGE.get(n))
+                      for (m, Mw), (n, _) in zip(parts, local) if n != 'velas']
+            pieces += [self.shrine_mesh(self.sp['estatua'], Ms) for Ms in statues]
+            draw = [(MDL.merge(pieces), None)]
+            # âncora de cada traço das runas do muro: o centro do pedaço de muro (face subdividida) mais
+            # próximo, entre os voltados para a frente. O traço é ordenado logo à frente desse pedaço - com
+            # o centro do muro inteiro, os pedaços mais próximos que ele cobriam as runas
+            tiles = []
+            for (v, fs, cs), (n, _) in zip(pieces, [(n, 0) for n, _ in local if n != 'velas']):
+                if n != 'muro':
+                    continue
+                for f in fs:
+                    P = v[list(f)]
+                    nr = np.cross(P[1] - P[0], P[2] - P[0])
+                    tiles.append((P.mean(axis=0), nr / (np.linalg.norm(nr) + 1e-12)))
+            for w in walls:
+                if w['fc'] is None:
+                    cand = np.array([c for c, nr in tiles if nr @ w['n'] > 0.7])
+                    w['anchor'] = np.array([cand[np.argmin(((cand - (a + b) / 2) ** 2).sum(axis=1))]
+                                            for a, b in w['segs']])
+                else:
+                    w['anchor'] = np.tile(w['fc'], (len(w['segs']), 1))
+            draw += [(self.shrine_mesh(m, Mw), 32.0) for (m, Mw), (n, _) in zip(parts, local) if n == 'velas']
+            self.shrines[k] = {'x': x, 'z': z, 'yaw': yaw, 'fx': fx, 'fz': fz, 'M': M, 'parts': parts, 'draw': draw,
                                'statues': statues, 'eyes': eyes, 'runes': walls, 'flames': flames,
                                'orbs': np.array([W(p) for p in orbs_local]),
                                'sats': [(W((a, 0, b)), rad, hh) for a, b, rad, hh in self.dais_sats],
@@ -508,6 +722,22 @@ class Fase9(Phase):
             for Ms in statues:
                 self.colliders.append((Ms[0, 3], Ms[2, 3], 0.75))
             self.colliders.append((x, z, 1.2))                               # o altar
+
+    @staticmethod
+    def recolor(m, fn):
+        """Cópia do modelo com outras cores (mesma geometria): fn(cor) -> nova cor."""
+        lod = None if m.lod is None else MDL.Model(m.lod.verts, m.lod.faces, [fn(c) for c in m.lod.cols])
+        return MDL.Model(m.verts, m.faces, [fn(c) for c in m.cols], lod)
+
+    @staticmethod
+    def shrine_mesh(m, Mw, max_edge=None):
+        """Peça do santuário pronta para desenhar: (vértices, faces, cores). A malha é a completa (sem
+        troca pela distância), já no SRU (M aplicada uma vez só), com as faces de aresta maior que
+        max_edge subdivididas."""
+        mesh = (m.verts @ Mw[:3, :3].T + Mw[:3, 3], m.faces, m.cols)
+        if max_edge:
+            mesh = MDL.subdivide(*mesh, max_edge)
+        return mesh
 
     def ground_y(self, x, z):
         """Altura do chão em (x, z): 0 no campo e, nos santuários, a altura dos degraus do círculo de
@@ -537,19 +767,14 @@ class Fase9(Phase):
 
     def draw_shrines(self, r, eye):
         active = self.state in ('restore', 'epilogue')
-        statue = self.sp['estatua']
         for k, s in self.shrines.items():
             dist = math.hypot(s['x'] - eye[0], s['z'] - eye[2])
             if dist > 130:
                 continue
-            for m, Mw in s['parts']:
-                if m is self.sp['velas'] and dist > 32:
-                    continue
-                mm = m.pick(dist, 30.0)
-                r.mesh(mm.verts, mm.faces, Mw, (200, 200, 200), colors=mm.cols)
-            sm = statue.pick(dist, 26.0)
-            for Ms in s['statues']:
-                r.mesh(sm.verts, sm.faces, Ms, (200, 200, 200), colors=sm.cols)
+            if r.visible((s['x'], 2.0, s['z']), SHRINE_EXT + 1.0):    # fora do campo de visão: nem transforma
+                for (v, fs, cs), skip in s['draw']:
+                    if skip is None or dist <= skip:
+                        r.mesh(v, fs, None, (200, 200, 200), colors=cs, static=True)
             done = k in self.restored
             c = np.array(ALTAR_COL[k], dtype=float)
             if dist < 48:
@@ -561,8 +786,8 @@ class Fase9(Phase):
                 for w in s['runes']:
                     if np.dot(eye - w['p'], w['n']) <= 0.05:              # só a face voltada para o olho
                         continue
-                    dep = float(-(w['fc'] @ r.V[2, :3] + r.V[2, 3])) - 0.05   # logo à frente da parede
-                    for a, b in w['segs']:
+                    deps = -(w['anchor'] @ r.V[2, :3] + r.V[2, 3]) - 0.03    # logo à frente da parede
+                    for (a, b), dep in zip(w['segs'], deps.tolist()):
                         r.line(a, b, col, 2, layer=1.0, depth=dep)
             if active:
                 for em in s['flames']:
@@ -687,11 +912,9 @@ class Fase9(Phase):
                 continue
             M = cg.T3(d['x'], 0, d['z'])
             if d['kind'] == 'fountain':
-                r.mesh(self.fountain_mesh[0], self.fountain_mesh[1], M, (172, 168, 160), cull=False)
-                r.mesh(self.fountain_water[0], self.fountain_water[1], M @ cg.T3(0, 0.6, 0), (90, 150, 215),
-                       light=False, layer=1.0)
+                r.mesh(self.fountain_mesh[0], self.fountain_mesh[1], M, (172, 168, 160), colors=self.fountain_cols)
             else:
-                r.mesh(self.brazier_mesh[0], self.brazier_mesh[1], M, (70, 62, 58), cull=False)
+                r.mesh(self.brazier_mesh[0], self.brazier_mesh[1], M, (70, 62, 58))
             if dist < 70:
                 for em in d['em']:
                     em.draw(r)
@@ -699,19 +922,25 @@ class Fase9(Phase):
             em.draw(r)
 
     def build_chunks(self):
-        """Agrupamento de geometria estática: os objetos parados são transformados
-        para o SRU uma única vez e fundidos em blocos espaciais (grade de 24 x 24),
-        cada um com versão detalhada e simplificada (LOD). Menos chamadas = mais FPS."""
+        """Agrupamento de geometria estática: os objetos parados (construções, pedras, árvores e
+        arbustos) são transformados para o SRU uma única vez e fundidos em blocos espaciais (grade de
+        24 x 24). Menos chamadas = mais FPS. Cada objeto entra com UMA malha fixa: construções com a
+        malha completa (as simplificadas por agrupamento de vértices perdiam pedaços de cerca e
+        telhado), vegetação com a simplificada por erro quádrico (que preserva troncos e copas) e as
+        montanhas (sempre distantes) e as pedras com a simplificada."""
         mountain = MDL.load('mountain')
+        simple = (mountain, MDL.load('rocks'))       # sempre a malha simplificada (pedras: 37 faces bastam)
         groups = {}
         for m, M, (x, z), cull in self.props:
             key = 'far' if m is mountain else (math.floor(x / 24), math.floor(z / 24))
-            groups.setdefault(key, []).append((m, M, x, z))
+            groups.setdefault(key, []).append(((m.lod or m) if m in simple else m, M, x, z))
+        for tr in self.veg:
+            key = (math.floor(tr['x'] / 24), math.floor(tr['z'] / 24))
+            groups.setdefault(key, []).append((tr['m'].lod or tr['m'], tr['M'], tr['x'], tr['z']))
 
-        def merge(items, low):
+        def merge(items):
             vs, fs, cs, off = [], [], [], 0
-            for m, M, _, _ in items:
-                mm = (m.lod or m) if low else m
+            for mm, M, _, _ in items:
                 vs.append(mm.verts @ M[:3, :3].T + M[:3, 3])
                 fs.extend(tuple(i + off for i in f) for f in mm.faces)
                 cs.extend(mm.cols)
@@ -723,11 +952,10 @@ class Fase9(Phase):
             zs = [it[3] for it in items]
             c = (sum(xs) / len(xs), sum(zs) / len(zs))
             rad = max(math.hypot(x - c[0], z - c[1]) for x, z in zip(xs, zs))
-            lo = merge(items, True)
-            bc = (lo[0].min(axis=0) + lo[0].max(axis=0)) / 2          # esfera envolvente do bloco
+            mesh = merge(items)
+            bc = (mesh[0].min(axis=0) + mesh[0].max(axis=0)) / 2      # esfera envolvente do bloco
             self.chunks.append({'c': c, 'r': rad, 'far': key == 'far', 'bc': tuple(bc),
-                                'br': float(np.linalg.norm(lo[0] - bc, axis=1).max()) * 1.05,
-                                'hi': lo if key == 'far' else merge(items, False), 'lo': lo})
+                                'br': float(np.linalg.norm(mesh[0] - bc, axis=1).max()) * 1.05, 'mesh': mesh})
 
     def open_ground(self, x, z, margin=0.0):
         """Chão livre de caminho, castelo, lagos e reinos achatados (onde pode nascer grama)."""
@@ -818,19 +1046,14 @@ class Fase9(Phase):
                 add('rocks', p[0], p[1], rnd.uniform(1.5, 2.8), ry=rnd.uniform(0, 360))
 
     def warm_up(self):
-        """Prepara, ainda no carregamento, o que seria montado no primeiro uso (impostores das árvores
-        e índices de faces das malhas), para o jogo não engasgar na primeira vez que cada coisa aparece."""
-        for kind in sorted({tr['kind'] for tr in self.veg}):
-            for ang in range(8):
-                self.impostor(kind, ang)
-            m = MDL.load(kind)
-            for mm in (m, m.lod):
-                self.r._groups(mm.faces)
-                self.r._color_array(mm.cols)
+        """Prepara, ainda no carregamento, o que seria montado no primeiro uso (índices de faces das
+        malhas), para o jogo não engasgar na primeira vez que cada coisa aparece."""
         for ch in self.chunks:
-            for v, fs, cs in (ch['hi'], ch['lo']):
-                self.r._groups(fs)
-                self.r._color_array(cs)
+            v, fs, cs = ch['mesh']
+            self.r._groups(fs)
+            self.r._color_array(cs)
+            if self.gpu:                         # blocos parados: já enviados à GPU no carregamento
+                self.r.warm_static(v, fs, cs)
         for g in self.grass:
             self.r._groups(g['f'])
             self.r._color_array(g['col'])
@@ -840,104 +1063,59 @@ class Fase9(Phase):
                 self.r._color_array(mm.cols)
 
     def plant(self, kind, x, z, s, ry, col=0.0):
-        m = MDL.load(kind)
+        m = self.veg_model(kind, int(abs(x * 7.3 + z * 13.1)) % 3)
         self.veg.append({'kind': kind, 'm': m, 'x': x, 'z': z, 's': s, 'ry': ry, 'rad': m.radius * s,
-                         'M': cg.T3(x, 0, z) @ cg.Ry(ry) @ cg.S3(s, s, s), 'iang': int(ry // 45) % 8})
+                         'M': cg.T3(x, 0, z) @ cg.Ry(ry) @ cg.S3(s, s, s)})
         if col:
             self.colliders.append((x, z, col))
 
-    def impostor(self, kind, ang):
-        """IMPOSTOR: de longe, a árvore vira um sprite. O modelo é desenhado UMA vez, pelo nosso próprio
-        pipeline, numa imagem transparente - uma para cada um de 8 ângulos de visão - e depois basta
-        colar a imagem (billboard): 1 cópia em vez de ~100 polígonos por árvore."""
-        key = (kind, ang)
-        if key not in self._imp:
-            m = MDL.load(kind)
-            ext = max(1.0, 2.1 * float(np.abs(m.verts[:, [0, 2]]).max()))     # lado do quadro (altura do modelo = 1)
-            size = 160
-            img = pygame.Surface((size, size), pygame.SRCALPHA)
-            r = Renderer3D((0, 0, size, size), fov=30)
-            r.light, r.ambient, r.hq = cg.normalize((0.45, 0.62, 0.65)), self.r.ambient, True
-            r.fog_start, r.fog_end = 1e8, 2e8
-            d = ext * 0.5 / math.tan(math.radians(15)) * 1.02
-            r.set_camera((0, 0.5 * ext, d), (0, 0.5 * ext, 0))
-            r.begin()
-            r.mesh(m.verts, m.faces, cg.T3(0, (ext - 1) * 0.02, 0) @ cg.Ry(ang * 45), (200, 200, 200), colors=m.cols)
-            r.render(img)
-            self._imp[key] = (img, ext)
-        return self._imp[key]
-
-    def impostor_img(self, kind, ang, px, fog):
-        """Imagem do impostor no tamanho da tela e já misturada com a névoa (fog = 0..6).
-        Redimensionar e tingir imagens a cada quadro custa caro, então tudo fica em cache: a névoa é
-        aplicada uma vez na imagem-base, e os tamanhos andam em degraus de ~12% (escala geométrica),
-        para que andar ou girar a câmera quase sempre reaproveite uma imagem já pronta. No máximo
-        3 imagens novas são criadas por quadro (as demais usam, por um instante, o tamanho vizinho) e,
-        quando o cache enche, saem só as mais antigas - assim nenhum quadro paga a conta toda de uma vez."""
-        # degraus de 2% no tamanho: imperceptíveis (antes eram 12% e a árvore "pulava" ao andar)
-        step = int(round(math.log(max(px, 6.0)) / 0.02))
-        dq = int(round(self.r.dim * 4))
-        key = (kind, ang, step, fog, dq)
-        img = self._imp_cache.get(key)
-        if img is None and self._imp_budget <= 0:
-            for near in (step - 1, step + 1, step - 2, step + 2):
-                img = self._imp_cache.get((kind, ang, near, fog, dq))
-                if img is not None:
-                    return img
-        if img is None:
-            self._imp_budget -= 1
-            dq = int(round(self.r.dim * 4))
-            bkey = (kind, ang, fog, dq)
-            base = self._imp_fog.get(bkey)
-            if base is None:
-                base = self.impostor(kind, ang)[0]
-                if dq:                           # mundo sem sol: dessatura e escurece a imagem
-                    kd = dq / 4
-                    gray = pygame.transform.grayscale(base)
-                    gray.set_alpha(int(255 * 0.8 * kd))
-                    base = base.copy()
-                    base.blit(gray, (0, 0))
-                    v = int(255 * (1 - 0.4 * kd))
-                    base.fill((v, v, v, 255), special_flags=pygame.BLEND_RGBA_MULT)
-                if fog:
-                    k = fog / FOG_LEVELS * self.r.fog_max
-                    base = base.copy()
-                    base.fill((int(255 * (1 - k)),) * 3 + (255,), special_flags=pygame.BLEND_RGBA_MULT)
-                    base.fill(tuple(int(c * k) for c in self.r.fog_color) + (0,), special_flags=pygame.BLEND_RGBA_ADD)
-                self._imp_fog[bkey] = base
-            size = max(6, int(round(math.exp(step * 0.02))))
-            img = pygame.transform.scale(base, (size, size))
-            self._imp_cache[key] = img
-            self._imp_pixels += size * size
-            while self._imp_pixels > 8_000_000:          # ~32 MB: descarta as mais antigas
-                old = self._imp_cache.pop(next(iter(self._imp_cache)))
-                self._imp_pixels -= old.get_width() * old.get_height()
-        return img
-
-    def draw_vegetation(self, r, eye, fwd, cut):
-        """Dois níveis pela distância: de perto, UMA malha (sem troca completa/simplificada, que fazia a
-        árvore mudar de forma); de longe, impostor. O impostor usa sempre o mesmo ângulo para cada árvore
-        (antes ele trocava a cada 45° de ângulo de visão e a árvore "girava" de repente) e a troca
-        malha <-> impostor tem histerese (2 m), para não piscar quando o jogador para bem no limite."""
-        fs, fe = r.fog_start, r.fog_end
-        visible = r.visible
-        for tr in self.veg:
-            dx, dz = tr['x'] - eye[0], tr['z'] - eye[2]
-            dist = math.hypot(dx, dz)
-            if dist > cut or not visible((tr['x'], tr['s'] * 0.5, tr['z']), tr['rad']):
-                continue
-            near = dist < self.veg_lo + (2.0 if tr.get('mesh') else -2.0)
-            tr['mesh'] = near
-            if near:
-                mm = tr['m'].lod or tr['m']              # malha simplificada (90 a 180 faces) nas duas qualidades
-                r.mesh(mm.verts, mm.faces, tr['M'], (200, 200, 200), colors=mm.cols, cull=True)
+    def veg_model(self, kind, variant=0):
+        """Modelo de cada tipo de vegetação. A árvore amaldiçoada usa a geometria do carvalho com a
+        copa roxa e o tronco escuro: o modelo espiral que ela usava era feito de fitas finas, que de
+        lado pareciam papel."""
+        cache = self.__dict__.setdefault('_veg_models', {})
+        key = (kind, variant if kind == 'pine' else 0)
+        if key not in cache:
+            if kind == 'cursed_tree':
+                cache[key] = self.recolor(MDL.load('oak'), lambda c: (int(c[1] * 0.8), int(c[1] * 0.28), int(c[1] * 0.95))
+                                          if c[1] > c[0] else (int(c[0] * 0.46), int(c[1] * 0.56), c[2]))
+            elif kind == 'pine':
+                cache[key] = self.pine_mesh(variant)
             else:
-                ang = tr['iang']
-                fog = int(round(max(0.0, min(1.0, (dist - fs) / (fe - fs))) * FOG_LEVELS))
-                ext = self.impostor(tr['kind'], ang)[1]
-                r.billboard((tr['x'], tr['s'] * ext * 0.5, tr['z']),
-                            lambda px, fl, k=tr['kind'], a=ang, fg=fog: self.impostor_img(k, a, px, fg),
-                            tr['s'] * ext)
+                cache[key] = MDL.load(kind)
+        return cache[key]
+
+    PINE_PROFILE = [(0, 0), (0.05, 0), (0.045, 0.17),          # tronco
+                    (0.36, 0.15), (0.13, 0.42),                 # 1ª camada: lado de baixo e encosta
+                    (0.29, 0.39), (0.10, 0.62),                 # 2ª
+                    (0.21, 0.60), (0.07, 0.80),                 # 3ª
+                    (0.14, 0.78), (0, 1.0)]                     # 4ª e ponta
+    PINE_COLS = [(112, 78, 60), (112, 78, 60), (40, 104, 72), (40, 104, 72), (66, 138, 86), (66, 138, 86),
+                 (40, 104, 72), (40, 104, 72), (66, 138, 86), (66, 138, 86)]     # cor de cada segmento do perfil
+
+    def pine_mesh(self, variant, seg=8):
+        """Pinheiro PROCEDURAL como superfície de revolução: o perfil em zigue-zague (tronco e quatro
+        camadas) girado em torno do eixo Y vira uma malha fechada, sem peças soltas nem superfícies se
+        atravessando - o modelo baixado era feito de camadas finas que a simplificação deixava flutuando.
+        As bordas das camadas são deslocadas ao acaso (raio e altura), para cada variante ter a sua forma."""
+        rnd = random.Random(500 + variant)
+        prof = self.PINE_PROFILE
+        n = len(prof)
+        v, f = self.revolve(prof, seg)
+        v = v.copy()
+        rim = {3, 5, 7, 9}                                  # pontas das camadas
+        for j in range(seg):
+            for i in range(n):
+                if prof[i][0] == 0:
+                    continue
+                k = j * n + i
+                s = rnd.uniform(0.82, 1.15) if i in rim else rnd.uniform(0.94, 1.06)
+                v[k, 0] *= s
+                v[k, 2] *= s
+                if i in rim:
+                    v[k, 1] += rnd.uniform(-0.025, 0.015)
+        cols = [self.PINE_COLS[k % (n - 1)] for k in range(len(f))]
+        return MDL.Model(v, f, cols)
 
     def build_grass(self, rnd):
         """Grama e flores PROCEDURAIS: cada lâmina é um triângulo (base no chão, ponta no alto) e
@@ -1516,7 +1694,14 @@ class Fase9(Phase):
             lv = 'hi' if dist < (20 if self.hq else 11) else 'lo'
             verts, faces, cols = m.pose(lv, v['anim'], v['at'])
             M = cg.T3(v['x'], 0, v['z']) @ cg.Ry(v['yaw']) @ cg.S3(v['s'], v['s'], v['s'])
+            # de perto, z-buffer: óculos, cabelo e chapéu são peças sobrepostas à cabeça, e o pintor
+            # (ordenação pelo centro de cada face) às vezes desenha a cabeça por cima delas
+            zb = dist < ZBUF_DIST[self.hq]
+            if zb:
+                r.zbuffer_begin()
             r.mesh(verts, faces, M, (200, 200, 200), colors=cols, cull=True)
+            if zb:
+                r.zbuffer_end()
 
     def near_villager(self):
         best, who = 3.6, None
@@ -1589,6 +1774,9 @@ class Fase9(Phase):
     def handle(self, e):
         """ESC fecha o ritual aberto (em vez de voltar ao menu); E abre o ritual do altar próximo,
         conversa com um aldeão ou, no passeio, com Volumar."""
+        if self.pause:
+            super().handle(e)
+            return
         if self.end_t is not None:
             if self.t - self.end_t > 2.0 and e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
                 self.completed = True
@@ -1742,6 +1930,15 @@ class Fase9(Phase):
         top = tuple(int(a + (b - a) * k) for a, b in zip((62, 112, 196), (96, 98, 104)))
         bot = self.r.fog_color
         horizon = VIEW.y + VIEW.h / 2 - math.tan(math.radians(self.pitch)) * (VIEW.h / 2) / math.tan(math.radians(self.r.fov / 2))
+        if self.gpu:                              # mesmo céu, desenhado pela GPU (imagem final opaca)
+            sun = None
+            p = np.append(self.pos + self.r.light * 300, 1) @ self.r.V.T
+            if p[2] < 0 and k < 0.5:
+                sp = self.r._to_screen(p[None, :3])[0]
+                if VIEW.inflate(200, 200).collidepoint(sp):
+                    sun = (float(sp[0]), float(sp[1]))
+            self.r.set_sky(top, bot, horizon, VIEW.y, VIEW.h, sun)
+            return
         for i in range(0, VIEW.h, 4):
             y = VIEW.y + i
             tt = max(0.0, min(1.0, 1 - (horizon - y) / (VIEW.h * 0.9)))
@@ -1787,6 +1984,7 @@ class Fase9(Phase):
     def sync_mouse(self):
         """Captura o mouse durante o jogo e o libera em diálogos, no pergaminho e no fim."""
         want = (self.mouse_lock and not self.game.driver and not self.show_help and not self.completed
+                and self.pause is None
                 and self.ritual is None and self.end_t is None
                 and not (self.dialog and self.dialog.active) and self.game._fade_dir == 0)
         if want != self._grabbed:
@@ -1798,7 +1996,6 @@ class Fase9(Phase):
 
     def on_draw(self, surf):
         self.sync_mouse()
-        self._imp_budget = 24
         self.draw_sky(surf)
         f = self.forward()
         eye = self.pos
@@ -1845,19 +2042,18 @@ class Fase9(Phase):
                 if math.hypot(ox - eye[0], oz - eye[2]) < 70:
                     tex = p['tex'] if p['dir'] > 0 else p['tex_f']
                     r.decal((ox, 0.08, oz), (cu, 0, 0), (0, 0, cv), tex, layer=0.55)
-        # objetos 3D estáticos, em blocos com nível de detalhe pela distância
+        # objetos 3D estáticos (construções, pedras e vegetação), fundidos em blocos
         I4 = np.eye(4)
         for ch in self.chunks:
             if ch['far']:                             # montanhas: menos névoa, para aparecerem no horizonte
-                v, fs, cs = ch['lo']
-                r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, fogk=0.6)
+                v, fs, cs = ch['mesh']
+                r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, fogk=0.6, static=True)
                 continue
             dist = math.hypot(ch['c'][0] - eye[0], ch['c'][1] - eye[2])
             if dist - ch['r'] > cut or not r.visible(ch['bc'], ch['br']):
                 continue
-            v, fs, cs = ch['hi'] if dist - ch['r'] * 0.6 < self.lod_far else ch['lo']
-            r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True)
-        self.draw_vegetation(r, eye, f, cut)
+            v, fs, cs = ch['mesh']
+            r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, static=True)
         # construções esmagadas pelo feitiço: escala Y não uniforme (tremem com cada cristal e
         # recuperam a altura quando o último se parte)
         for fp in self.flat:
@@ -1869,11 +2065,13 @@ class Fase9(Phase):
             sy = fp['sy'] + (1 - fp['sy']) * rise + shake * (0.14 + 0.1 * abs(math.sin(self.t * 23 + fp['ph'])))
             M = cg.T3(fp['x'], 0, fp['z']) @ cg.Ry(fp['ry']) @ cg.S3(fp['s'], fp['s'] * min(1.0, sy), fp['s'])
             # esmagada, a construção é quase uma laje: a malha simplificada basta até ela se erguer
-            mm = fp['m'].pick(dist, self.lod_far) if rise > 0 else (fp['m'].lod or fp['m'])
+            mm = fp['m'] if rise > 0 else (fp['m'].lod or fp['m'])
             r.mesh(mm.verts, mm.faces, M, (200, 200, 200), colors=mm.cols, cull=True)
         # grama e flores perto da câmera, com as pontas balançando ao vento
         gr = self.grass_r
-        for g in self.grass:
+        if self.gpu:
+            r.grass_draw(self.t, gr)
+        for g in ([] if self.gpu else self.grass):
             if abs(g['c'][0] - eye[0]) < gr and abs(g['c'][1] - eye[2]) < gr and \
                     r.visible((g['c'][0], 0.3, g['c'][1]), 12.5):
                 v = g['v'].copy()
@@ -1885,7 +2083,7 @@ class Fase9(Phase):
         mx, mz = self.mill_pos
         Mb = (cg.T3(mx, 0, mz) @ cg.Ry(30) @ cg.T3(0, 6.6, -3.6) @ cg.Rz(self.t * 40) @ cg.S3(6, 6, 6)
               @ cg.T3(0, -0.69, 0))
-        bl = self.blades.pick(math.hypot(mx - eye[0], mz - eye[2]), self.lod_far)
+        bl = self.blades
         r.mesh(bl.verts, bl.faces, Mb, (200, 200, 200), colors=bl.cols, cull=False)
         # cristais girando, cada um com um feixe de luz visível de longe
         for i, c in enumerate(self.crystals):
@@ -1897,10 +2095,16 @@ class Fase9(Phase):
                 r.sphere(c + np.array([0, 0.4 * math.sin(self.t * 2 + i), 0]), 0.3, (200, 245, 255), layer=1.02)
         # Volumar 3D (com chapéu de mago) e faíscas mágicas
         Mw = self.wizard_matrix()
-        wz = self.wiz.pick(float(np.linalg.norm(self.volumar_pos - eye)), self.lod_far)
+        wdist = float(np.linalg.norm(self.volumar_pos - eye))
+        wz = self.wiz
+        zb = wdist < ZBUF_DIST[self.hq]
+        if zb:                                    # mago, aba e chapéu num só z-buffer
+            r.zbuffer_begin()
         r.mesh(wz.verts, wz.faces, Mw, (200, 200, 200), colors=wz.cols, cull=True)
         r.mesh(self.brim[0], self.brim[1], Mw @ cg.T3(0, 2.12, 0), (92, 44, 140))
         r.mesh(self.hat[0], self.hat[1], Mw @ cg.T3(0, 2.15, 0) @ cg.Rx(-12), (120, 60, 180))
+        if zb:
+            r.zbuffer_end()
         for k in range(3):
             a = self.t * 2 + k * 2.09
             sp = self.volumar_pos + np.array([1.1 * math.cos(a), 1.6 + 0.4 * math.sin(self.t * 3 + k), 1.1 * math.sin(a)])
@@ -1929,7 +2133,12 @@ class Fase9(Phase):
             r.sphere(b['p'], 0.22, (140, 220, 255))
         for fb in self.fires:
             r.sphere(fb['p'], 0.6, (255, 120, 30))
-        r.render(surf)
+        try:
+            r.render(surf)
+        except Exception as e:                   # falha da GPU no meio do jogo: segue no software
+            if not self.gpu:
+                raise
+            self.fallback_software(e)
         self.draw_labels(surf)
         if self.ritual is not None:
             self.ritual.draw_ui(surf)

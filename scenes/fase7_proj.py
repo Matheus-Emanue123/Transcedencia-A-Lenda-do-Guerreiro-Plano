@@ -148,7 +148,7 @@ class Fase7(Phase):
             old = self.d
             self.d = max(1.0, min(8.0, self.d + (k[pygame.K_w] - k[pygame.K_s]) * dt * (0.4 if sp < 1 else 1.5)))
             if int(old * 10) != int(self.d * 10):
-                audio.sfx('ui_scroll')
+                audio.tick((self.d - 1.0) / 7.0)
         _, p = self.current()
         self.err = cg.hausdorff(p, self.target)
         if self.err < 0.12:

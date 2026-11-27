@@ -1,0 +1,10 @@
+# Dependências OPCIONAIS da renderização acelerada da Fase IX (engine/render_gpu.py).
+# O jogo não precisa delas: sem o ModernGL, ou sem OpenGL 3.3 na máquina, a Fase IX usa o renderizador
+# por software (engine/render3d.py) automaticamente. Em Configurações -> Renderização dá para escolher.
+#
+#   pip install -r requirements-gpu.txt
+#
+# Testado com Python 3.13, Windows 11, Intel Iris Xe (driver 31.0.101.4502).
+moderngl==5.12.0        # contexto OpenGL 3.3 fora da tela (traz glcontext 3.1.0)
+PyOpenGL==3.1.10        # leitura da imagem com glReadPixels em GL_BGRA, direto na janela (o caminho mais
+                        # rápido). Sem ele, o jogo usa a leitura do ModernGL, ~1 ms mais lenta por quadro.

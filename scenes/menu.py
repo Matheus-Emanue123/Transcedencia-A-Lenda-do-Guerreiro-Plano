@@ -75,11 +75,29 @@ class Menu(Scene):
             b.key = key
             self.gfx_buttons.append(b)
         self.fps_button = Button((W // 2 - 170, 505, 340, 50), '', self.toggle_fps)
+        # aba de renderização: software (pintor, CPU) ou acelerada (Z-buffer na GPU) e suavização de bordas
+        self.render_cards = [
+            ('software', 'Software (CPU)', 'O pipeline 3D escrito do zero, inteiro em Python: transformações, '
+                                           'recorte, projeção e algoritmo do pintor. Funciona em qualquer computador.'),
+            ('gpu', 'Acelerada (GPU)', 'As mesmas matrizes do jogo, mas a rasterização e o Z-buffer ficam na '
+                                       'placa de vídeo (OpenGL 3.3). Mais quadros por segundo e profundidade correta.'),
+        ]
+        self.render_buttons = []
+        for i, (key, lab, _) in enumerate(self.render_cards):
+            b = Button((W // 2 - 470 + i * 480, 240, 460, 200), '', (lambda k=key: self.set_render(k)))
+            b.key = key
+            self.render_buttons.append(b)
+        self.msaa_buttons = []
+        for i, (n, lab) in enumerate(((0, 'Desligada'), (2, 'MSAA 2x'), (4, 'MSAA 4x'))):
+            b = Button((W // 2 - 320 + i * 220, 500, 200, 46), lab, (lambda k=n: self.set_msaa(k)), size=20)
+            b.key = n
+            self.msaa_buttons.append(b)
+        self._gpu_status = None
         # abas da tela de configurações
         self.tab = 'gfx'
         self.tab_buttons = []
-        for i, (key, lab) in enumerate((('gfx', 'Gráficos'), ('audio', 'Áudio'))):
-            b = Button((W // 2 - 210 + i * 220, 128, 200, 42), lab, (lambda k=key: self.set_tab(k)), size=22)
+        for i, (key, lab) in enumerate((('gfx', 'Gráficos'), ('render', 'Renderização'), ('audio', 'Áudio'))):
+            b = Button((W // 2 - 320 + i * 220, 128, 200, 42), lab, (lambda k=key: self.set_tab(k)), size=22)
             b.key = key
             self.tab_buttons.append(b)
         # aba de áudio: um slider por categoria (valores em %, salvos em save.json)
@@ -193,9 +211,61 @@ class Menu(Scene):
             b.draw(surf)
         if self.tab == 'audio':
             self.draw_audio(surf)
+        elif self.tab == 'render':
+            self.draw_render(surf)
         else:
             self.draw_gfx(surf)
         self.back.draw(surf)
+
+    def gpu_status(self):
+        """Testa uma vez se a GPU pode ser usada: ModernGL instalado e contexto OpenGL 3.3 criado."""
+        if self._gpu_status is None:
+            try:
+                import moderngl
+                ctx = moderngl.create_standalone_context(require=330)
+                name = ctx.info.get('GL_RENDERER', 'GPU')
+                ctx.release()
+                self._gpu_status = (True, name)
+            except ImportError:
+                self._gpu_status = (False, 'ModernGL não instalado (pip install -r requirements-gpu.txt)')
+            except Exception:
+                self._gpu_status = (False, 'OpenGL 3.3 indisponível neste computador')
+        return self._gpu_status
+
+    def draw_render(self, surf):
+        text(surf, 'Renderização da Fase IX', (W // 2, 205), 26, C['parch'], center=True)
+        st = self.game.settings
+        cur = st.get('render', 'gpu')
+        ok, info = self.gpu_status()
+        for b, (key, lab, desc) in zip(self.render_buttons, self.render_cards):
+            sel = key == cur
+            r = b.rect
+            panel(surf, r, alpha=235, border=C['gold'] if (sel or b.hover) else None)
+            text(surf, lab, (r.x + 20, r.y + 16), 28, C['gold'] if sel else C['text'])
+            text_block(surf, desc, (r.x + 20, r.y + 58, r.w - 40, r.h - 100), 16, C['text'], kind='serif')
+            if key == 'gpu':
+                status = ('Disponível: ' + info) if ok else info
+                text(surf, status, (r.x + 20, r.bottom - 60), 15, C['green'] if ok else C['red'], kind='mono')
+            text(surf, 'Selecionado' if sel else 'Clique para escolher', (r.x + 20, r.bottom - 34), 18,
+                 C['green'] if sel else C['dim'])
+        text(surf, 'Suavização de bordas (só na renderização acelerada)', (W // 2, 476), 18, C['parch'], center=True)
+        msaa = st.get('msaa', 0)
+        for b in self.msaa_buttons:
+            b.selected = b.key == msaa
+            b.enabled = cur == 'gpu'
+            b.draw(surf)
+        note = ('Sem a GPU, a Fase IX usa o renderizador por software automaticamente.' if not ok else
+                'Vale ao entrar na Fase IX. As demais cenas continuam no renderizador por software.')
+        text(surf, note, (W // 2, 585), 16, C['dim'], center=True)
+
+    def set_render(self, key):
+        if self.game.settings.get('render', 'gpu') != key:
+            self.game.set_setting('render', key)
+            audio.sfx('powerup' if key == 'gpu' else 'page')
+
+    def set_msaa(self, n):
+        if self.game.settings.get('msaa', 0) != n:
+            self.game.set_setting('msaa', n)
 
     def draw_audio(self, surf):
         r = pygame.Rect(W // 2 - 320, 196, 640, 418)
@@ -286,6 +356,9 @@ class Menu(Scene):
                     sl.handle(e)
                 self.mute_button.handle(e)
                 self.test_button.handle(e)
+            elif self.tab == 'render':
+                for b in self.render_buttons + self.msaa_buttons:
+                    b.handle(e)
             else:
                 for b in self.gfx_buttons:
                     b.handle(e)

@@ -4,3 +4,6 @@ trailer/rec/
 trailer/dl_*/
 trailer/*.mp4
 trailer/*.wav
+
+# progresso e configuracoes locais de cada jogador
+save.json

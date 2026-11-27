@@ -66,6 +66,8 @@ pip install pygame numpy
 python main.py
 ```
 
+Opcional, para a **renderização acelerada da Fase IX** (ver abaixo): `pip install -r requirements-gpu.txt`.
+
 Para ir direto a uma fase (útil na apresentação): `python main.py 7`.
 
 **Abertura "A Lenda"**: ao iniciar, um pergaminho em sépia conta o que aconteceu antes do jogo: os cinco deuses
@@ -86,6 +88,12 @@ mais FPS) ou **Bonitos** (malhas completas, detalhe alto até longe, luz hemisf�
 mostra o Vorax animado nas duas qualidades lado a lado. A escolha fica gravada em `save.json` e vale para as cenas
 3D (Fases VIII e IX e o final).
 
+**Renderização da Fase IX**: em *Menu → Configurações → Renderização* o jogador escolhe **Software (CPU)** ou
+**Acelerada (GPU)**, e a suavização de bordas (desligada, MSAA 2x ou 4x). A acelerada usa o ModernGL e o PyOpenGL
+(`requirements-gpu.txt`); se eles não estiverem instalados, ou se o computador não tiver OpenGL 3.3, a fase usa o
+renderizador por software sozinha e avisa na tela. Se a GPU falhar no meio do jogo, a fase também troca para o
+software sem perder o estado. As demais cenas usam sempre o renderizador por software.
+
 **Modo demonstração** (o jogo se joga sozinho, do menu ao final, com cursor e legendas explicando cada passo):
 
 ```bash
@@ -100,7 +108,7 @@ ESC encerra a demonstração.
 - **ESPAÇO / ENTER / clique**: avança os diálogos (TAB pula o diálogo)
 - **H**: pergaminho com o conceito da fase
 - **F5**: reinicia a fase
-- **ESC**: volta ao menu
+- **ESC**: pausa o jogo (continuar, reiniciar a fase ou voltar ao menu); com o pergaminho ou um ritual aberto, ESC só fecha
 - **F2**: liga/desliga o som
 - **F3**: mostra o FPS
 - **F9**: pula a fase atual (atalho para a apresentação)
@@ -127,18 +135,63 @@ iluminação usa Lambert com sombreamento constante e névoa. Na qualidade **Bon
 **hemisférica** (faces voltadas para o céu recebem mais luz que as voltadas para o chão) e as bordas dos polígonos
 são suavizadas com linhas antisserrilhadas.
 
+O pintor ordena as faces pela profundidade do **centro**, e isso falha em dois casos, tratados assim:
+- **peças sobrepostas no mesmo objeto** (óculos e cabelo sobre a cabeça dos aldeões, chapéu do Volumar): esses
+  objetos, de perto, são desenhados com **z-buffer** (`zbuffer_begin` /
+  `zbuffer_end`). A rasterização é por varredura de linhas, vetorizada com numpy, com 1/z interpolado linearmente
+  na tela (perspectiva correta) e teste de profundidade por pixel; o resultado vira uma imagem que entra na lista
+  do pintor como um item só (pintor entre objetos, z-buffer dentro). Se o objeto ocupa muita tela, o z-buffer é
+  calculado em resolução menor e ampliado, para não derrubar o FPS;
+- **faces muito grandes** (o muro dos santuários, visto de lado, tinha o centro mais perto que as estátuas
+  encostadas nele): as faces são **subdivididas** pela aresta mais longa (`model.subdivide`) até ficarem pequenas,
+  e o centro de cada pedaço passa a representar bem a sua profundidade.
+
+### Renderização híbrida da Fase IX (CPU + GPU)
+
+Com o algoritmo do pintor, a Fase IX caía para ~13 FPS olhando para o centro do mapa, e objetos encostados em faces
+grandes (velas no altar, estátuas no muro) apareciam cortados. A renderização acelerada (`engine/render_gpu.py`,
+classe `GPURenderer3D`) **herda do `Renderer3D`** e mantém em Python toda a matemática da disciplina: a câmera
+(`cg.look_at`), a projeção (`cg.perspective`), as matrizes de modelo, o descarte por esfera envolvente, o recorte de
+linhas no plano *near* e as poses animadas. Só a etapa final muda: em vez de ordenar polígonos e pintá-los um a um,
+a GPU (OpenGL 3.3, via ModernGL, num contexto fora da tela) rasteriza com **Z-buffer** e a imagem é lida direto
+para a memória da janela do pygame, onde o HUD é desenhado por cima.
+
+- **profundidade**: teste e escrita de profundidade por pixel; as "camadas" do pintor abaixo de 1 (chão, água,
+  caminho, decalques, sombras) viram **deslocamento de profundidade** (*polygon offset*), para superfícies no mesmo
+  plano não piscarem;
+- **ordem dos passes**: céu e nuvens (sem profundidade) → malhas opacas e pixel arts recortados → contornos,
+  partículas e linhas → brilhos **aditivos** (círculos mágicos: testam profundidade, não escrevem) →
+  semitransparentes (halos), de trás para frente;
+- **mesma iluminação**: Lambert com ambiente hemisférico, Phong especular e névoa com as fórmulas do `Renderer3D`,
+  **por face**: a cor, a normal e o primeiro vértice de cada face vão para um atlas lido pelo número do triângulo
+  (`gl_PrimitiveID`);
+- **dados na GPU**: a geometria parada fica em buffers persistentes; as poses (aldeões, Vorax) e o castelo do ritual
+  são reenviados a cada quadro; a grama balança no *vertex shader*; o que fica ~10 s sem uso é liberado;
+- **remendos do pintor** (subdivisão do muro, âncoras das runas, z-buffer por objeto) ficam só no caminho de
+  software.
+
 Na Fase IX o pipeline ganhou também:
 - **modelos OBJ/MTL** (representação por faces) com cor por face amostrada da textura, correção de gama e
-  **simplificação por agrupamento de vértices**, mais um **nível de detalhe (LOD)** escolhido pela distância;
-- **agrupamento de geometria estática** em blocos espaciais, para reduzir o número de chamadas;
+  **simplificação por agrupamento de vértices**;
+- **limpeza das malhas simplificadas** (`model.remove_debris`): a malha é separada em **partes conexas**
+  (union-find) e saem os "cacos" que o agrupamento de vértices deixou nas construções - tábuas e lascas soltas,
+  partes achatadas e cercas que viraram fileiras de espetos;
+- **agrupamento de geometria estática** em blocos espaciais (construções, pedras, árvores e arbustos), para reduzir
+  o número de chamadas;
 - **simplificação por colapso de arestas com erro quádrico** (Garland & Heckbert, `model.simplify_qem`), usada nas
-  árvores: ao contrário do agrupamento de vértices, preserva troncos e galhos finos;
-- **dois níveis de detalhe na vegetação**: malha simplificada de perto e **impostor** de longe (a árvore é desenhada
-  uma vez pelo próprio pipeline e vira um *billboard*). Cada árvore usa sempre o mesmo ângulo de impostor, o tamanho
-  varia em degraus de 2% e a troca malha ↔ impostor tem histerese, para as árvores não "pularem" ao andar;
+  árvores: ao contrário do agrupamento de vértices, preserva troncos e galhos;
+- **pinheiros procedurais** (`Fase9.pine_mesh`): um perfil em zigue-zague (tronco e quatro camadas) girado em torno
+  do eixo Y - uma **superfície de revolução** fechada, com as bordas das camadas deslocadas ao acaso em três
+  variantes. O pinheiro baixado era feito de camadas finas que a simplificação deixava soltas no ar; nos carvalhos,
+  os galhos pesam 300 vezes mais no erro quádrico, para a copa continuar presa ao tronco;
+- **chafariz e braseiros** como superfícies de revolução fechadas, desenhadas só pelo lado de fora: a água faz parte
+  do perfil da bacia (antes era um disco à parte e o fundo da bacia às vezes era pintado por cima dela);
+- **uma malha fixa por objeto, sem troca pela distância**: versões anteriores trocavam malha completa ↔ simplificada
+  ↔ *impostor* (sprite) pela distância, e as árvores e casas mudavam de forma e de tamanho enquanto o jogador
+  andava. Agora cada objeto tem sempre a mesma malha; o custo fica baixo com as árvores simplificadas por erro
+  quádrico (30 a 90 faces), os blocos estáticos e a névoa;
 - **descarte por visibilidade (frustum culling)**: antes de transformar os vértices de um objeto, sua esfera
-  envolvente é testada contra o campo de visão (`Renderer3D.visible`); os impostores ficam em cache por tamanho e
-  nível de névoa (16 níveis), para o FPS não oscilar ao andar;
+  envolvente é testada contra o campo de visão (`Renderer3D.visible`);
 - **grama e flores procedurais** (triângulos gerados por célula do mapa), com as pontas balançando ao vento por
   deformação de vértices, e **escala não uniforme animada** nos reinos achatados (tremem a cada cristal absorvido e
   recuperam a altura quando o feitiço se desfaz);
@@ -170,9 +223,11 @@ Na Restauração de Planícia:
 - **sombras planares**: cada objeto é projetado no chão ao longo da luz e o contorno é o **fecho convexo**
   (cadeia monótona de Andrew, `cg.convex_hull`) dos pontos projetados;
 - **mundo sem sol**: enquanto o feitiço vale, as cores são misturadas com a própria luminância e escurecidas.
-- **santuários**: montados com modelos baixados; a base é um círculo de invocação em FBX, lido por um conversor
-  próprio (`tools/bake_fbx.py`: lê o FBX ASCII, troca Z por Y, extrai o perfil dos degraus, substitui os pisos por
-  um polígono único e simplifica por erro quádrico); muros, pilares, altar, velas e estátuas são normalizados para
+- **santuários**: montados com modelos baixados; a base segue o círculo de invocação em FBX (lido por um conversor
+  próprio, `tools/bake_fbx.py`, que extrai o perfil dos degraus e a posição dos círculos menores), mas a malha é
+  gerada no jogo como **superfície de revolução** (`dais_mesh`): cada degrau é um espelho vertical e um piso em
+  anel, e os círculos menores são crescentes fechados - a malha convertida tinha frestas entre os degraus. A altura
+  do chão em que o jogador pisa sai da mesma tabela de degraus; muros, pilares, altar, velas e estátuas são normalizados para
   altura 1 por `tools/bake_gltf.py` e encaixados por escala não uniforme; o conjunto é posicionado por M = T·Ry
   (a frente aponta para a praça); o chão tem altura (o perfil dos degraus do próprio modelo), calculada levando o
   ponto às coordenadas locais do santuário (a transformação inversa); sobe-se um degrau por vez; as runas das paredes
@@ -191,7 +246,8 @@ engine/
   core.py               game loop, cenas, classe base das fases
   cg.py                 algoritmos de Computação Gráfica
   render3d.py           pipeline 3D em software
-  model.py              modelos OBJ, simplificação, LOD e modelos animados
+  render_gpu.py         renderização híbrida da Fase IX (mesma matemática, rasterização e Z-buffer na GPU)
+  model.py              modelos OBJ, simplificação, limpeza de malhas e modelos animados
   particles.py          sistema de partículas (emissor, tempo de vida, Euler semi-implícito)
   ui.py                 botões, sliders, diálogos e painéis
   assets.py             sprites e fontes
@@ -223,8 +279,9 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
   - Santuários dos altares: Kenney, *Castle Kit* (muros, recoloridos para pedra cinza) e
     *Graveyard Kit* (pilares, altar de pedra e velas), CC0; estátuas: Zach Miller, *Anubis Statue* (Poly Pizza),
     licença **CC-BY 3.0**; processados por `tools/bake_gltf.py` (originais em `assets/models/src/santuario`)
-  - Árvores e arbustos: Quaternius (*Tree*, *Autumn Tree*, *Pine Tree Autumn*, *Tree Spiral*, *Dead Tree* e
-    *Bush*, via Poly Pizza), recoloridos e simplificados por `tools/bake_gltf.py`
+  - Árvores e arbustos: Quaternius (*Tree*, *Autumn Tree*, *Dead Tree* e *Bush*, via Poly Pizza), recoloridos e
+    simplificados por `tools/bake_gltf.py` (as árvores amaldiçoadas usam o *Tree* com a copa roxa). Os pinheiros
+    são gerados no jogo; *Pine Tree Autumn* e *Tree Spiral* continuam em `assets/models/src`, mas não são mais usados
 - **Músicas** (CC0, OpenGameArt.org). A trilha acompanha a evolução do mundo: chiptune 8-bit, depois medieval acústico, depois orquestra e coral no 3D.
   - RandomMind: *Kings Feast* (menu), *The Bard's Tale* (Fase I), *The Old Tower Inn* (II), *Medieval Exploration* (III), *Market Day* (IV–V), *Rejoicing* (final)
   - cesisco: *Fantasy Choir 1 e 2* (VI e IX)

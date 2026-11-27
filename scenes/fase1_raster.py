@@ -160,14 +160,14 @@ class Fase1(Phase):
         elif self.state == 'circle' and self.circle_anim is None and self.portal_open == 0:
             if e.type == pygame.MOUSEWHEEL:
                 self.radius = max(1, min(10, self.radius + e.y))
-                audio.sfx('ui_scroll')
+                audio.tick((self.radius - 1) / 9)
             elif e.type == pygame.KEYDOWN:
                 if e.key in (pygame.K_UP, pygame.K_RIGHT, pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS):
                     self.radius = min(10, self.radius + 1)
-                    audio.sfx('ui_scroll')
+                    audio.tick((self.radius - 1) / 9)
                 elif e.key in (pygame.K_DOWN, pygame.K_LEFT, pygame.K_MINUS, pygame.K_KP_MINUS):
                     self.radius = max(1, self.radius - 1)
-                    audio.sfx('ui_scroll')
+                    audio.tick((self.radius - 1) / 9)
                 elif e.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_KP_ENTER):
                     audio.sfx('spell2')
                     self.circle_anim = {'steps': cg.midpoint_circle(PORTAL_C[0], PORTAL_C[1], self.radius), 'i': 0.0}

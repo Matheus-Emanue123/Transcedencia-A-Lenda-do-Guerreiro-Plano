@@ -416,14 +416,15 @@ def decimate_to(v, faces, cols, target):
     return best
 
 
-def bake_static(src, dst, hi=320, lo=90, recolor=None, height=1.0, two_sided=False, thin=('Wood',)):
+def bake_static(src, dst, hi=320, lo=90, recolor=None, height=1.0, two_sided=False, thin=('Wood',), thin_w=300.0):
     """Modelo parado (árvore, arbusto...) -> .npz com dois níveis de detalhe (faces <= hi e <= lo).
-    Faces dos materiais em `thin` (troncos) pesam mais no erro, para não sumirem na simplificação.
+    Faces dos materiais em `thin` (troncos e galhos) pesam thin_w vezes mais no erro: com peso baixo os galhos
+    sumiam e a copa ficava flutuando acima do tronco.
     two_sided duplica as faces invertidas (folhagem feita de cartões de um lado só)."""
     from engine import model as MDL
     v, f, c, m = static_mesh(src, recolor)
     v = MDL.normalize(v, height=height)
-    w = [30.0 if mat in thin else 1.0 for mat in m]
+    w = [thin_w if mat in thin else 1.0 for mat in m]
     vh, fh, ch = MDL.simplify_qem(v, f, c, hi, w)
     vl, fl, cl = MDL.simplify_qem(v, f, c, lo, w)
     if two_sided:
@@ -487,15 +488,15 @@ def by_nearest(table):
 
 WOOD = (112, 78, 60)
 STATIC = [   # (origem, destino, faces hi, faces lo, recolor, folhagem de dois lados)
-    ('oak', 'oak', 230, 90, by_material({'Green': (82, 150, 66), 'Wood': WOOD}), False),
-    ('oak_autumn', 'oak_autumn', 230, 90,
+    ('oak', 'oak', 230, 100, by_material({'Green': (82, 150, 66), 'Wood': WOOD}), False),
+    ('oak_autumn', 'oak_autumn', 230, 100,
      by_material({'Orange': (216, 118, 48), 'LightOrange': (236, 174, 62), 'Wood': WOOD}), False),
     ('pine', 'pine', 200, 90,
-     by_material({'Orange': (40, 104, 72), 'LightOrange': (66, 138, 86), 'Wood': WOOD}), True),
+     by_material({'Orange': (40, 104, 72), 'LightOrange': (66, 138, 86), 'Wood': WOOD}), False),
     ('cursed_tree', 'cursed_tree', 200, 80,
      by_nearest({(75, 12, 37): (128, 40, 150), (51, 50, 43): (52, 44, 60)}), True),
     ('dead_tree', 'dead_tree', 140, 60, by_nearest({(127, 80, 46): (120, 104, 92)}), False),
-    ('bush', 'bush', 110, 44, by_material({'Green': (70, 136, 60)}), False),
+    ('bush', 'bush', 110, 30, by_material({'Green': (70, 136, 60)}), False),
 ]
 
 # ------------------------------------------------------------ santuários da Restauração (Fase IX)

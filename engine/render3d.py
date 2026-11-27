@@ -8,7 +8,8 @@ render3d.py - Um pipeline gráfico 3D em software, escrito do zero.
         --[ Projection (perspectiva) ]--> espaço de recorte -> divisão por w -> SRN/NDC
         --[ Viewport ]-->     SRD (pixels da tela)
 
-Visibilidade: back-face culling + algoritmo do pintor (ordenação por profundidade).
+Visibilidade: back-face culling + algoritmo do pintor (ordenação por profundidade) e, para objetos
+com peças sobrepostas, z-buffer por objeto (zbuffer_begin / zbuffer_end).
 Iluminação: sombreamento constante (flat) com o modelo de Lambert + névoa.
 
 Qualidade alta (hq): luz ambiente HEMISFÉRICA (faces voltadas para o céu recebem
@@ -48,6 +49,8 @@ class Renderer3D:
         self.hq = False
         self.spec = None                # (Ks, n): termo especular de Phong por face (None = só Lambert)
         self.dim = 0.0                  # 0..1: mundo sem sol (cores dessaturadas e escurecidas)
+        self._zg = None                 # grupo aberto com z-buffer (ver zbuffer_begin)
+        self._static = {}               # normais das malhas paradas (por renderizador: some junto com ele)
 
     @property
     def fog_arr(self):
@@ -65,6 +68,154 @@ class Renderer3D:
     def begin(self):
         self.items = []
         self.stats = {'faces': 0, 'drawn': 0}
+        self._zg = None
+
+    # ------------------------------------------------------------ z-buffer
+    # O algoritmo do pintor ordena FACES pela profundidade do centro. Em objetos com peças
+    # sobrepostas (óculos sobre o rosto, cabelo sobre a cabeça, chapéu sobre o mago) o centro de
+    # uma face grande pode ficar mais perto que o de uma face pequena que está na frente dela, e a
+    # peça "afunda". Para esses objetos usamos um Z-BUFFER: cada pixel guarda a profundidade da
+    # superfície mais próxima já desenhada e só é pintado de novo se a nova estiver mais perto.
+    # O z-buffer é calculado só no retângulo que o objeto ocupa na tela; o resultado vira uma
+    # imagem que entra na lista do pintor como um item só (pintor ENTRE objetos, z-buffer DENTRO).
+    def zbuffer_begin(self):
+        """Abre um grupo: as malhas desenhadas até zbuffer_end() são rasterizadas juntas com z-buffer."""
+        self._zg = {'tri': [], 'z': [], 'col': [], 'depth': []}
+
+    def zbuffer_end(self, layer=1):
+        g, self._zg = self._zg, None
+        if g is None or not g['tri']:
+            return
+        T = np.concatenate(g['tri'])
+        Zt = np.concatenate(g['z'])
+        Cl = np.concatenate(g['col'])
+        res = self._rasterize(T, Zt, Cl)
+        if res is not None:
+            img, pos = res
+            self.items.append((layer, float(min(g['depth'])), 'img', img, pos))
+            self.stats['drawn'] += len(T)
+
+    def _zg_add(self, P2, Zk, fcol, near_cut, vc, Fk, depth):
+        """Guarda as faces visíveis de uma malha no grupo, já divididas em triângulos (leque)."""
+        g = self._zg
+        g['depth'].append(float(depth))
+        ok = ~near_cut
+        if ok.any():
+            P, Z, C = P2[ok], Zk[ok], fcol[ok]
+            for j in range(1, P.shape[1] - 1):
+                g['tri'].append(P[:, [0, j, j + 1]])
+                g['z'].append(Z[:, [0, j, j + 1]])
+                g['col'].append(C)
+        for jj in np.nonzero(near_cut)[0]:                     # faces cortadas pelo plano near
+            poly = self._clip_near(list(vc[Fk[jj]]))
+            if len(poly) < 3:
+                continue
+            poly = np.array(poly)
+            pts = self._to_screen(poly)
+            for j in range(1, len(poly) - 1):
+                g['tri'].append(pts[None, [0, j, j + 1]])
+                g['z'].append(-poly[None, [0, j, j + 1], 2])
+                g['col'].append(fcol[jj][None])
+
+    ZBUF_FULL = 150_000      # área (px²) até onde o z-buffer usa a resolução cheia
+
+    def _rasterize(self, T, Zt, Cl):
+        """Rasterização por VARREDURA (scanline) com z-buffer, vetorizada com numpy.
+
+        1. Cada triângulo é cortado em linhas horizontais (uma por linha de pixels que o centro
+           cruza). Em cada linha, as interseções com as arestas dão o trecho [xe, xd) coberto -
+           só os pixels de dentro do triângulo viram fragmentos.
+        2. A profundidade é interpolada como 1/z, que é LINEAR na tela (perspectiva correta):
+           1/z = qx·x + qy·y + q0, um plano por triângulo.
+        3. Teste de profundidade de todos os fragmentos de uma vez: np.maximum.at guarda, em cada
+           pixel, o maior 1/z (a superfície mais próxima); vence o fragmento que tem esse valor."""
+        R = self.rect
+        xs, ys = T[:, :, 0].astype(np.float64), T[:, :, 1].astype(np.float64)
+        # objeto enorme na tela (colado na câmera): z-buffer em resolução menor (s x s pixels por
+        # amostra), ampliado no fim - o custo é proporcional ao número de fragmentos
+        area = 0.5 * np.abs((xs[:, 1] - xs[:, 0]) * (ys[:, 2] - ys[:, 0]) - (xs[:, 2] - xs[:, 0]) * (ys[:, 1] - ys[:, 0]))
+        area = float(np.minimum(area, R.w * R.h).sum())
+        s = 1 if area < self.ZBUF_FULL else (2 if area < 4 * self.ZBUF_FULL else 3)
+        if s > 1:
+            xs, ys = xs / s, ys / s
+        L, Tp, Rt, Bt = R.left // s, R.top // s, -(-R.right // s), -(-R.bottom // s)
+        rx0 = max(L, int(math.floor(xs.min())))
+        ry0 = max(Tp, int(math.floor(ys.min())))
+        rx1 = min(Rt, int(math.ceil(xs.max())) + 1)
+        ry1 = min(Bt, int(math.ceil(ys.max())) + 1)
+        w, h = rx1 - rx0, ry1 - ry0
+        if w <= 0 or h <= 0:
+            return None
+        Ax, Ay, Bx, By, Cx, Cy = xs[:, 0], ys[:, 0], xs[:, 1], ys[:, 1], xs[:, 2], ys[:, 2]
+        den = (By - Cy) * (Ax - Cx) + (Cx - Bx) * (Ay - Cy)          # 2x a área (com sinal)
+        ok = np.abs(den) > 1e-9
+        if not ok.all():
+            xs, ys, Zt, Cl, den = xs[ok], ys[ok], Zt[ok], Cl[ok], den[ok]
+            Ax, Ay, Bx, By, Cx, Cy = xs[:, 0], ys[:, 0], xs[:, 1], ys[:, 1], xs[:, 2], ys[:, 2]
+        if len(den) == 0:
+            return None
+        # plano de 1/z na tela, a partir das coordenadas baricêntricas (wA, wB)
+        inv = 1.0 / den
+        aX, aY = (By - Cy) * inv, (Cx - Bx) * inv
+        a0 = -(aX * Cx + aY * Cy)
+        bX, bY = (Cy - Ay) * inv, (Ax - Cx) * inv
+        b0 = -(bX * Cx + bY * Cy)
+        iz = 1.0 / np.maximum(Zt.astype(np.float64), 1e-6)
+        dA, dB = iz[:, 0] - iz[:, 2], iz[:, 1] - iz[:, 2]
+        qX, qY = aX * dA + bX * dB, aY * dA + bY * dB
+        q0 = a0 * dA + b0 * dB + iz[:, 2]
+        # 1) linhas de cada triângulo: centros y + 0.5 dentro de [ymin, ymax)
+        yr0 = np.clip(np.ceil(ys.min(axis=1) - 0.5), ry0, ry1).astype(np.int64)
+        yr1 = np.clip(np.ceil(ys.max(axis=1) - 0.5), ry0, ry1).astype(np.int64)
+        nr = np.maximum(yr1 - yr0, 0)
+        tot = int(nr.sum())
+        if tot == 0:
+            return None
+        tri = np.repeat(np.arange(len(nr)), nr)
+        start = np.repeat(np.cumsum(nr) - nr, nr)
+        row = yr0[tri] + (np.arange(tot) - start)
+        yc = row + 0.5
+        xl = np.full(tot, np.inf)
+        xr = np.full(tot, -np.inf)
+        for i, j in ((0, 1), (1, 2), (2, 0)):                         # interseção com as 3 arestas
+            py, qy = ys[tri, i], ys[tri, j]
+            px, qx = xs[tri, i], xs[tri, j]
+            hit = (yc >= np.minimum(py, qy)) & (yc < np.maximum(py, qy))
+            x = px + (yc - py) * (qx - px) / np.where(hit, qy - py, 1.0)
+            xl = np.where(hit, np.minimum(xl, x), xl)
+            xr = np.where(hit, np.maximum(xr, x), xr)
+        x0 = np.clip(np.ceil(xl - 0.5), rx0, rx1)
+        x1 = np.clip(np.ceil(xr - 0.5), rx0, rx1)
+        ln = np.where(np.isfinite(xl) & np.isfinite(xr), np.maximum(x1 - x0, 0), 0).astype(np.int64)
+        nf = int(ln.sum())
+        if nf == 0:
+            return None
+        # 2) fragmentos: os pixels de cada trecho. Ao longo de um trecho só x muda, então
+        #    pixel = início do trecho + deslocamento e 1/z = 1/z no início + deslocamento·qx
+        x0i = x0.astype(np.int32)
+        sp = np.repeat(np.arange(tot, dtype=np.int32), ln)
+        cs = (np.cumsum(ln) - ln).astype(np.int32)                  # 1º fragmento de cada trecho
+        off = np.arange(nf, dtype=np.int32) - cs[sp]
+        pix = ((row - ry0) * w + (x0i - rx0)).astype(np.int32)[sp] + off
+        zst = (qX[tri] * (x0i + 0.5) + qY[tri] * yc + q0[tri]).astype(np.float32)
+        # (tudo em float32: o teste fz >= zbuf[pix] precisa comparar exatamente o valor que foi gravado)
+        fz = zst[sp] + off.astype(np.float32) * qX[tri].astype(np.float32)[sp]
+        # 3) teste de profundidade
+        zbuf = np.zeros(w * h, dtype=np.float32)            # 1/z = 0: "infinitamente longe"
+        np.maximum.at(zbuf, pix, fz)
+        win = fz >= zbuf[pix]
+        ids = np.zeros(w * h, dtype=np.int32)               # 0 = vazio; k + 1 = trecho k
+        ids[pix[win]] = sp[win] + 1
+        pal = np.empty((tot + 1, 3), dtype=np.uint8)        # cor de cada trecho (0 = transparente)
+        pal[0] = KEY_COLOR
+        pal[1:] = np.clip(Cl, 0, 255)[tri]
+        img = pal[ids]
+        surf = pygame.Surface((w, h), 0, 24)
+        pygame.surfarray.blit_array(surf, img.reshape(h, w, 3).transpose(1, 0, 2))
+        if s > 1:
+            surf = pygame.transform.scale(surf, (w * s, h * s))
+        surf.set_colorkey(KEY_COLOR)
+        return surf, (rx0 * s, ry0 * s)
 
     # ----------------------------------------------------- transformações
     def _to_screen(self, pv):
@@ -177,11 +328,29 @@ class Renderer3D:
                 return False
         return True
 
+    _static = {}
+
+    def _face_normals(self, vw, F, k):
+        """Primeiro vértice, normal (produto vetorial de duas arestas - triângulo - ou das diagonais -
+        quadrilátero) e comprimento da normal de cada face."""
+        P0 = vw[F[:, 0]]
+        if k == 3:
+            a, b = vw[F[:, 1]] - P0, vw[F[:, 2]] - P0
+        else:
+            a, b = vw[F[:, 2]] - P0, vw[F[:, 3]] - vw[F[:, 1]]
+        n = np.empty_like(a)
+        n[:, 0] = a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1]
+        n[:, 1] = a[:, 2] * b[:, 0] - a[:, 0] * b[:, 2]
+        n[:, 2] = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
+        return P0, n, np.sqrt((n * n).sum(axis=1))
+
     def mesh(self, verts, faces, model, color, light=True, cull=True, outline=None, layer=1, colors=None,
-             fogk=1.0):
+             fogk=1.0, static=False):
         """Desenha uma malha poligonal. Normais, culling, iluminação e névoa são
         calculados de forma vetorizada (numpy) para todas as faces de uma vez.
-        model=None indica vértices já no SRU (geometria estática): pula a transformação de modelo."""
+        model=None indica vértices já no SRU (geometria estática): pula a transformação de modelo.
+        static=True (só com model=None e malhas que nunca mudam, como os blocos do cenário): as normais
+        das faces são calculadas uma vez e guardadas, em vez de a cada quadro."""
         verts = np.asarray(verts, dtype=float)
         vw = verts if model is None else verts @ model[:3, :3].T + model[:3, 3]     # SRO -> SRU (mundo)
         vc = vw @ self.V[:3, :3].T + self.V[:3, 3]                  # SRU -> câmera
@@ -200,19 +369,16 @@ class Renderer3D:
         vz = vc[:, 2]
         eye = self.eye
         R_ = self.rect
+        cache = None
+        if static and model is None:
+            hit = self._static.get(id(faces))
+            if hit is None or hit[0] is not faces or hit[1] is not verts:
+                hit = (faces, verts, {k: self._face_normals(vw, F, k) for k, fis, F in self._groups(faces)})
+                self._static[id(faces)] = hit
+            cache = hit[2]
         for k, fis, F in self._groups(faces):
             self.stats['faces'] += len(fis)
-            # normal da face pelo produto vetorial de duas arestas (triângulo) ou das diagonais (quadrilátero)
-            P0 = vw[F[:, 0]]
-            if k == 3:
-                a, b = vw[F[:, 1]] - P0, vw[F[:, 2]] - P0
-            else:
-                a, b = vw[F[:, 2]] - P0, vw[F[:, 3]] - vw[F[:, 1]]
-            n = np.empty_like(a)
-            n[:, 0] = a[:, 1] * b[:, 2] - a[:, 2] * b[:, 1]
-            n[:, 1] = a[:, 2] * b[:, 0] - a[:, 0] * b[:, 2]
-            n[:, 2] = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]
-            ln = np.sqrt((n * n).sum(axis=1))
+            P0, n, ln = cache[k] if cache is not None else self._face_normals(vw, F, k)
             facing = ((eye - P0) * n).sum(axis=1)                   # > 0: a face olha para a câmera
             Z = vz[F]
             zmin, zmax = Z.min(axis=1), Z.max(axis=1)
@@ -263,6 +429,9 @@ class Renderer3D:
                 lit = self._dimmed(lit)
             fcol = (lit * (1 - fog) + self.fog_arr * fog).astype(np.int32)
             near_cut = zmax > zc
+            if self._zg is not None:                            # objeto do grupo com z-buffer
+                self._zg_add(P2, -Z[idx], fcol, near_cut, vc, Fk, -cen[2])
+                continue
             ok = ~near_cut
             if ok.any():
                 if not ok.all():
@@ -546,4 +715,6 @@ class Renderer3D:
                 pygame.draw.line(surf, it[4], a, b, it[5])
             elif kind == 'decal':
                 self._draw_decal(surf, *it[3:])
+            elif kind == 'img':                     # objeto rasterizado com z-buffer
+                surf.blit(it[3], it[4])
         surf.set_clip(clip)

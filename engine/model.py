@@ -268,6 +268,130 @@ def normalize(verts, height=None, size=None, ground=True):
     return v
 
 
+def subdivide(verts, faces, cols, max_edge):
+    """Divide faces grandes em triângulos menores (bissecção pela aresta mais longa) até nenhuma
+    aresta passar de `max_edge`.
+
+    Por que: o algoritmo do pintor ordena as faces pela profundidade do CENTRO. Uma parede de 5 m
+    vista de lado tem o centro mais perto do que uma estátua encostada nela, e a parede é pintada
+    por cima da estátua. Com faces pequenas, o centro de cada pedaço representa bem a profundidade
+    dele e a ordem fica certa. O ponto médio de cada aresta é compartilhado pelas duas faces
+    vizinhas, para não abrir frestas na malha."""
+    V = [tuple(v) for v in np.asarray(verts, dtype=float)]
+    tris, tcol = [], []
+    for f, c in zip(faces, cols):
+        for k in range(1, len(f) - 1):
+            tris.append((f[0], f[k], f[k + 1]))
+            tcol.append(c)
+    mid = {}
+    m2 = max_edge * max_edge
+
+    def midpoint(a, b):
+        key = (a, b) if a < b else (b, a)
+        i = mid.get(key)
+        if i is None:
+            pa, pb = V[a], V[b]
+            V.append(((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2))
+            i = mid[key] = len(V) - 1
+        return i
+
+    def d2(a, b):
+        pa, pb = V[a], V[b]
+        return (pa[0] - pb[0]) ** 2 + (pa[1] - pb[1]) ** 2 + (pa[2] - pb[2]) ** 2
+
+    out, ocol = [], []
+    stack = list(zip(tris, tcol))
+    while stack:
+        (a, b, c), col = stack.pop()
+        e = [d2(a, b), d2(b, c), d2(c, a)]
+        j = max(range(3), key=e.__getitem__)
+        if e[j] <= m2:
+            out.append((a, b, c))
+            ocol.append(col)
+            continue
+        a, b, c = [(a, b, c), (b, c, a), (c, a, b)][j]        # a-b é a aresta mais longa
+        m = midpoint(a, b)
+        stack.append(((a, m, c), col))
+        stack.append(((m, b, c), col))
+    return np.array(V), out, ocol
+
+
+def components(verts, faces):
+    """Partes conexas da malha (faces que compartilham vértices; vértices na mesma posição contam
+    como um só). Union-find: cada vértice aponta para um representante do seu grupo."""
+    parent = list(range(len(verts)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    same = {}
+    for i, v in enumerate(np.round(np.asarray(verts, dtype=float), 4)):
+        k = tuple(v)
+        if k in same:
+            parent[find(i)] = find(same[k])
+        else:
+            same[k] = i
+    for f in faces:
+        for i in f[1:]:
+            parent[find(i)] = find(f[0])
+    comp = {}
+    for fi, f in enumerate(faces):
+        comp.setdefault(find(f[0]), []).append(fi)
+    return list(comp.values())
+
+
+def remove_debris(m, wood=(153, 90, 70)):
+    """Tira os "cacos" que a simplificação por agrupamento de vértices deixou nas construções:
+    partes de até 3 faces, partes achatadas (uma das medidas ~0) com poucas faces - tábuas e lascas
+    soltas no ar ou no chão - e mourões de cerca isolados (até 5 faces, cor de madeira), que viraram
+    espetos sem as tábuas. Ameias, janelas e outros detalhes pequenos, mas com volume, ficam."""
+    def clean(mm):
+        V = mm.verts
+        H = max(1e-6, float(V[:, 1].max() - V[:, 1].min()))
+        drop = set()
+        for fl in components(V, mm.faces):
+            P = V[sorted({i for fi in fl for i in mm.faces[fi]})]
+            flat = float((P.max(axis=0) - P.min(axis=0)).min()) < 0.01 * H
+            post = len(fl) <= 5 and all(tuple(mm.cols[fi]) == wood for fi in fl)
+            if len(fl) <= 3 or (flat and len(fl) < 8) or post:
+                drop.update(fl)
+        # cercas que perderam as tábuas: olhando só as faces de madeira, um trecho em que a maioria
+        # das faces é de mourão (estreita e em pé - pirâmides de ponta para baixo ou prismas finos,
+        # onde o agrupamento juntou os cantos) virou uma fileira de espetos e sai inteiro.
+        wood_f = [fi for fi in range(len(mm.faces)) if fi not in drop and tuple(mm.cols[fi]) == wood]
+
+        def thin(fi):
+            P = V[list(mm.faces[fi])]
+            ext = P.max(axis=0) - P.min(axis=0)
+            return max(ext[0], ext[2]) < 0.08 * H and ext[1] > 0.1 * H
+        for fl in components(V, [mm.faces[fi] for fi in wood_f]):
+            fis = [wood_f[k] for k in fl]
+            if sum(thin(fi) for fi in fis) >= 0.5 * len(fis):
+                drop.update(fis)
+        rest = [fi for fi in range(len(mm.faces)) if fi not in drop]
+        for fl in components(V, [mm.faces[fi] for fi in rest]):
+            if len(fl) <= 3:
+                drop.update(rest[k] for k in fl)
+        keep = [fi for fi in range(len(mm.faces)) if fi not in drop]
+        return Model(V, [mm.faces[fi] for fi in keep], [mm.cols[fi] for fi in keep])
+    out = clean(m)
+    out.lod = clean(m.lod) if m.lod is not None else None
+    return out
+
+
+def merge(meshes):
+    """Funde várias malhas (vértices, faces, cores) - já no mesmo sistema de coordenadas - numa só."""
+    vs, fs, cs, off = [], [], [], 0
+    for v, f, c in meshes:
+        vs.append(np.asarray(v, dtype=float))
+        fs.extend(tuple(i + off for i in face) for face in f)
+        cs.extend(c)
+        off += len(v)
+    return np.vstack(vs), fs, cs
+
+
 class Model:
     """Malha pronta para o Renderer3D (com níveis de detalhe opcionais)."""
 

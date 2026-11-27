@@ -26,6 +26,10 @@ class Scene:
     def draw(self, surf):
         pass
 
+    def close(self):
+        """Chamado quando a cena é trocada por outra: libera recursos externos (ex.: GPU da Fase IX)."""
+        pass
+
 
 class Game:
     def __init__(self):
@@ -92,11 +96,20 @@ class Game:
     def goto(self, factory, instant=False):
         """factory: callable(game) -> Scene. Faz fade-out / fade-in."""
         if instant or self.scene is None:
+            self._close_scene()
             self.scene = factory(self)
             self._fade, self._fade_dir = (1.0, -1) if self.scene else (0, 0)
             return
         self._next = factory
         self._fade_dir = 1
+
+    def _close_scene(self):
+        old = self.scene
+        if old is not None:
+            try:
+                old.close()
+            except Exception as e:
+                print('[Game] erro ao liberar a cena:', e)
 
     def goto_phase(self, idx):
         from scenes import PHASES, ending
@@ -136,6 +149,7 @@ class Game:
                     self._fade = 1
                     pygame.event.set_grab(False)
                     pygame.mouse.set_visible(True)
+                    self._close_scene()
                     self.scene = self._next(self)
                     self._next = None
                     self._fade_dir = -1
@@ -154,6 +168,56 @@ class Game:
                 text(self.screen, f'{self.clock.get_fps():.0f} FPS', (W - 10, H - 26), 16, C['green'], kind='mono', right=True)
             pygame.display.flip()
         pygame.quit()
+
+
+class PauseMenu:
+    """Menu de pausa (ESC durante o jogo): o jogo congela até o jogador escolher continuar, reiniciar
+    a fase ou voltar ao menu principal. A música fica em pausa junto."""
+
+    def __init__(self, game, on_resume, on_restart=None):
+        from .ui import Button
+        self.game = game
+        self.on_resume = on_resume
+        bw, bh, x = 300, 52, W // 2 - 150
+        y = H // 2 - 70
+        self.buttons = [Button((x, y, bw, bh), 'Continuar  (ESC)', self.resume, size=24)]
+        if on_restart:
+            y += 66
+            self.buttons.append(Button((x, y, bw, bh), 'Reiniciar fase  (F5)', on_restart, size=22, hotkey=pygame.K_F5))
+        y += 66
+        self.buttons.append(Button((x, y, bw, bh), 'Menu principal', self.to_menu, size=22))
+        pygame.mixer.music.pause()
+        pygame.event.set_grab(False)
+        pygame.mouse.set_visible(True)
+        audio.sfx('book_open')
+
+    def resume(self):
+        pygame.mixer.music.unpause()
+        audio.sfx('book_close')
+        self.on_resume()
+
+    def to_menu(self):
+        pygame.mixer.music.unpause()
+        self.game.goto_menu()
+
+    def handle(self, e):
+        if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
+            self.resume()
+            return
+        for b in self.buttons:
+            if b.handle(e):
+                return
+
+    def draw(self, surf):
+        s = pygame.Surface((W, H), pygame.SRCALPHA)
+        s.fill((0, 0, 0, 150))
+        surf.blit(s, (0, 0))
+        r = pygame.Rect(0, 0, 400, 120 + 66 * len(self.buttons))
+        r.center = (W // 2, H // 2 - 10)
+        panel(surf, r, alpha=245)
+        text(surf, 'Jogo pausado', (W // 2, r.y + 38), 34, C['gold'], center=True)
+        for b in self.buttons:
+            b.draw(surf)
 
 
 class Phase(Scene):
@@ -186,6 +250,7 @@ class Phase(Scene):
         self.toast_t = 0
         self.toast_col = C['text']
         self.completed = False
+        self.pause = None               # PauseMenu aberto (ESC) ou None
         self.t = 0.0
         self.title_card = 2.2
         self.setup()
@@ -223,7 +288,19 @@ class Phase(Scene):
             self.game.goto_phase(nxt)
 
     # ------------------------------------------------------------- eventos
+    def open_pause(self):
+        self.pause = PauseMenu(self.game, self.close_pause, lambda: self.game.goto_phase(self.index))
+
+    def close_pause(self):
+        self.pause = None
+
     def handle(self, e):
+        if self.pause:
+            self.pause.handle(e)
+            return
+        if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE and not self.show_help and not self.completed:
+            self.open_pause()                # ESC pausa (antes voltava direto ao menu, mesmo no meio de um diálogo)
+            return
         if self.dialog and self.dialog.active:
             self.dialog.handle(e)
             return
@@ -232,13 +309,9 @@ class Phase(Scene):
                 self.show_help = not self.show_help
                 audio.sfx('book_open' if self.show_help else 'book_close')
                 return
-            if e.key == pygame.K_ESCAPE:
-                if self.show_help:
-                    self.show_help = False
-                    audio.sfx('book_close')
-                else:
-                    audio.sfx('ui_back')
-                    self.game.goto_menu()
+            if e.key == pygame.K_ESCAPE:          # (com o pergaminho aberto, ESC só o fecha)
+                self.show_help = False
+                audio.sfx('book_close')
                 return
             if e.key == pygame.K_F5:
                 audio.sfx('ui_back')
@@ -256,6 +329,8 @@ class Phase(Scene):
             self.on_event(e)
 
     def update(self, dt):
+        if self.pause:                         # pausado: nada anda
+            return
         self.t += dt
         if self.toast_t > 0:
             self.toast_t -= dt
@@ -277,7 +352,7 @@ class Phase(Scene):
         pygame.draw.line(surf, C['border_dark'], (0, 40), (W, 40), 2)
         text(surf, f'{self.title}', (14, 7), 22, C['gold'])
         text(surf, self.subtitle, (14 + font(22).size(self.title)[0] + 18, 10), 18, C['dim'])
-        text(surf, 'H: conceito   F2: som' + (' (mudo)' if self.game.audio.muted else '') + '   F5: reiniciar   ESC: menu', (W - 14, 11), 16, C['dim'], right=True)
+        text(surf, 'H: conceito   F2: som' + (' (mudo)' if self.game.audio.muted else '') + '   F5: reiniciar   ESC: pausa', (W - 14, 11), 16, C['dim'], right=True)
         if self.hud_hint and not (self.dialog and self.dialog.active):
             f = font(17)
             hw = f.size(self.hud_hint)[0] + 32
@@ -303,6 +378,8 @@ class Phase(Scene):
             self.draw_help(surf)
         if self.dialog and self.dialog.active:
             self.dialog.draw(surf)
+        if self.pause:
+            self.pause.draw(surf)
 
     def draw_help(self, surf):
         s = pygame.Surface((W, H), pygame.SRCALPHA)

@@ -13,7 +13,7 @@ import math
 import random
 import pygame
 
-from engine.core import Scene, W, H
+from engine.core import Scene, PauseMenu, W, H
 from engine.assets import text
 from engine.ui import C, Dialog, panel
 from engine import audio, scenery
@@ -144,6 +144,7 @@ class Intro(Scene):
         self.captain = NPC(CAPITAO[0], CAPITAO[1], CAPITAO[2], 0, [])
         self.near = None
         self.dialog = Dialog(self.assets, ABERTURA, self.to_free)
+        self.pause = None               # menu de pausa (ESC)
         self._flip = {}
         self.build_world()
 
@@ -258,8 +259,12 @@ class Intro(Scene):
 
     # ------------------------------------------------------------- eventos
     def handle(self, e):
+        if self.pause:
+            self.pause.handle(e)
+            return
         if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
-            self.game.goto_menu()
+            self.pause = PauseMenu(self.game, self.close_pause,
+                                   lambda: self.game.goto(lambda g: Intro(g)))
             return
         if e.type == pygame.KEYDOWN and e.key == pygame.K_F9:
             self.done()
@@ -277,7 +282,12 @@ class Intro(Scene):
                 self.on_ground = False
                 audio.sfx('phase_jump', 0.5)
 
+    def close_pause(self):
+        self.pause = None
+
     def update(self, dt):
+        if self.pause:
+            return
         self.t += dt
         if self.dialog:
             self.dialog.update(dt)
@@ -424,3 +434,5 @@ class Intro(Scene):
                  (120, 200, 135), kind='mono', right=True, shadow=False)
         if self.dialog and self.dialog.active:
             self.dialog.draw(surf)
+        if self.pause:
+            self.pause.draw(surf)
