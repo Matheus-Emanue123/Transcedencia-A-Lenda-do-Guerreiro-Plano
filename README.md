@@ -29,35 +29,47 @@ texturas, formas, curvas, profundidade e termina num mundo 3D renderizado em tem
 | VI | A Torre das Curvas | **Curvas de Bézier** / De Casteljau | Arrasta pontos de controle para guiar uma bola de fogo pelos anéis, desviando dos pilares (quadrática e cúbicas) |
 | VII | O Limiar da Profundidade | **Projeções** ortográfica e perspectiva | Gira objetos 3D até a projeção coincidir com a fechadura (quadrado, hexágono do cubo, triângulo, túnel em perspectiva) |
 | VIII | A Forja da Revolução | **Superfícies de revolução** e **malhas** | Modela o perfil (Bézier) de um elmo e de um cálice; a forja gira o perfil e gera a malha 3D |
-| IX | Transcendência | **Câmera virtual** (lookAt), **pipeline 3D**, **modelos OBJ**, **mapeamento de textura** | Explora em primeira pessoa um mundo 3D (castelo, moinho, lagos, florestas, montanhas) e os sete reinos que o Feitiço Dimensional de Vorax achatou, onde os planicianos ainda andam desenhados no chão; absorve os 3 Cristais Dimensionais que selam o feitiço, descobre que o quarto cristal é o próprio Vorax e o derrota em 3D. Depois, na **Restauração de Planícia**, desfaz as três marcas do último sopro de Vorax com três rituais: **Modificadores** (aula 24), **Sistemas de Partículas** (aula 25) e **Iluminação e Sombra** (aula 26) |
+| IX | Transcendência | **Câmera virtual** (lookAt), **pipeline 3D**, **modelos OBJ**, **mapeamento de textura** | Explora em primeira pessoa um mundo 3D (castelo, moinho, lagos, florestas, montanhas) e os sete reinos que o Feitiço Dimensional de Vorax achatou, onde os planicianos ainda andam desenhados no chão; absorve os 3 Cristais Dimensionais que selam o feitiço, descobre que o quarto cristal é o próprio Vorax e o derrota em 3D. Sela Vorax num cristal e, no **Limbo dos deuses**, desperta as cinco armas divinas com cinco rituais: **Sistemas de Partículas** (aula 25), **Raios e reflexão**, **Modelos de cor RGB/HSV**, **Modificadores** (aula 24) e **Iluminação e Sombra** (aula 26) |
 
 Em todas as fases, **H** abre o "Pergaminho do Conhecimento", com a teoria e as fórmulas do conceito.
 
-### Restauração de Planícia (fim da Fase IX)
+### O Limbo dos deuses (fim da Fase IX)
 
-Derrotado, Vorax lança um último sopro que deixa três marcas: os reinos continuam esmagados, o fogo dele queima a
-Fazenda Plana e o Sol perde o brilho (o mundo fica cinza, só com luz ambiente). Cada ritual tem um altar num
-**santuário antigo** afastado da praça (noroeste, leste e sudoeste): uma plataforma de pedra com escadaria, muros
-com runas entalhadas, pilares com chamas-fátuas e estátuas de deuses antigos cujos olhos brilham enquanto o feitiço
-dura. O altar abre um painel com os controles e as fórmulas da aula, e a câmera voa até o alvo.
+Selado Vorax, o espírito de Volumar percebe a verdade: **um deus antigo não pode morrer**. Cada um é a própria Arte em
+pessoa, e matá-lo apagaria a Arte do mundo (e o mundo com ela). Vorax sabia disso: ele **selou** os outros quatro
+deuses e tomou as Artes deles para si. Agora, com ele também selado, as cinco Artes ficaram sem dono e Planícia entra
+em caos: os reinos continuam esmagados, o fogo de Vorax queima a Fazenda Plana, o Sol se apaga, as cores desbotam e
+as estradas somem. Antes de cair, **Origo** escondeu as armas dos deuses no **Limbo**. Um portal se abre ao lado do
+cristal de Vorax e Sir Lineu atravessa sozinho: Volumar, sem corpo, se perderia entre os mundos.
 
-Cada altar fica no centro de um **círculo mágico** de runas desenhado no chão: ele gira devagar, pulsa e brilha
-mais (com faíscas subindo das runas) à medida que Sir Lineu se aproxima, enquanto **sussurros** ficam mais altos e a
-música abaixa. Concluído o ritual, o círculo se acalma, as estátuas fecham os olhos e os sussurros daquele altar se calam.
+O Limbo é uma ilha flutuante num céu estrelado, cercada de rochas que orbitam. No chão brilha o **pentagrama do
+prólogo**; em cada ponta, o altar de um deus com sua arma flutuando (na mesma ordem do prólogo). Lineu tenta pegar uma
+arma e é repelido: só o sangue divino as empunha. No centro, um **sexto altar quebrado** guarda o livro **"A Arte dos
+Geômetras"**, com o pentagrama nas páginas. Ao tocá-lo, Lineu reconhece as cinco Artes: ele as aprendeu na jornada.
+É o Geômetra da profecia, e as armas passam a responder a ele.
 
-| Ritual | Conceito | O que o jogador faz |
+Cada altar abre o ritual da sua Arte como uma **visão do mundo real**: a câmera atravessa o altar até Planícia (com as
+bordas da tela em roxo) e o efeito acontece lá. A cada ritual, a arma desperta e lança um feixe de luz para o céu do
+Limbo. Com as cinco despertas, um portal leva Lineu de volta.
+
+| Deus e arma | Conceito | O que o jogador faz |
 |---|---|---|
-| **Forma** (altar roxo) | **Modificadores** (aula 24): Squeeze/Stretch, Skew, Taper, Bend | O feitiço é uma pilha Taper → Skew → Squeeze aplicada ao Castelo de Planícia. O jogador monta a pilha de inversos **na ordem contrária** (Stretch, Skew, Taper); na ordem errada a forma não volta. Um perfil lateral (projeção ortográfica) compara com a forma original. Quando o castelo volta, todos os reinos se erguem |
-| **Água** (altar azul) | **Sistemas de partículas** (aula 25): emissor, tempo de vida, p(t) = p₀ + v₀t + ½gt², Euler semi-implícito | Configura um jato d'água (elevação, velocidade inicial, tempo de vida e taxa de emissão) para a parábola alcançar cada um dos três focos de fogo; com tempo de vida menor que o tempo de voo, as gotas morrem no ar |
-| **Luz** (altar dourado) | **Iluminação de Phong** e **sombra planar** (aula 26) | Ajusta Ka, Kd, Ks e o brilho n até a esfera (iluminada pixel a pixel) igualar o Cristal Solar; depois move o Sol (luz direcional) até a sombra do obelisco, Pₛ = P − (P_y/L_y)·L, tocar a marca dourada. A partir daí o mundo ganha cor, brilho especular e sombras |
+| **Origo** (Ponto) - Cajado da Centelha | **Sistemas de partículas** (aula 25): emissor, tempo de vida, p(t) = p₀ + v₀t + ½gt², Euler semi-implícito | Configura um jato d'água (elevação, velocidade inicial, tempo de vida e taxa de emissão) para a parábola alcançar cada um dos três focos de fogo; com tempo de vida menor que o tempo de voo, as gotas morrem no ar |
+| **Lineia** (Reta) - Arco do Horizonte | **Raios**: P(t) = O + t·d, interseção raio-segmento (regra de Cramer) e raio-círculo, **reflexão** r = d − 2(d·n)n | Gira a mira do arco e os espelhos até o raio chegar ao cristal-alvo contornando as paredes (duas fases, com um e dois espelhos); a flecha percorre o caminho. As estradas de Planícia voltam |
+| **Croma** (Cor) - Pincel e Prisma | **Modelos de cor**: RGB aditivo e **HSV**, com a conversão HSV → RGB | Os três pigmentos perdidos estão em HSV; o jogador mistura a luz no prisma (R, G, B) até cada um igualar o alvo. A cada pigmento o mundo recupera um terço da cor |
+| **Bézia** (Curva) - Adaga Dupla Curva | **Modificadores** (aula 24): Squeeze/Stretch, Skew, Taper, Bend | O feitiço é uma pilha Taper → Skew → Squeeze aplicada ao Castelo de Planícia. O jogador monta a pilha de inversos **na ordem contrária**; na ordem errada a forma não volta. Quando o castelo volta, todos os reinos se erguem |
+| **Lúmen** (Luz) - Espada Solar | **Iluminação de Phong** e **sombra planar** (aula 26) | Ajusta Ka, Kd, Ks e o brilho n até a esfera igualar o Cristal Solar; depois move o Sol até a sombra do obelisco, Pₛ = P − (P_y/L_y)·L, tocar a marca dourada. O mundo ganha brilho especular e sombras |
 
-Quando o Ritual da Forma ergue os reinos, os planicianos 2D ganham corpo: **aldeões 3D animados** (andar, parado
+O mundo cinza é a soma de duas faltas: metade é a falta de Sol (desfeita por Lúmen) e metade a falta de cor (desfeita
+por Croma, um terço por pigmento).
+
+Quando o ritual de Bézia ergue os reinos, os planicianos 2D ganham corpo: **aldeões 3D animados** (andar, parado
 e aceno, com animação esquelética pré-calculada pela `tools/bake_gltf.py`) passeiam pelos reinos restaurados,
 param e acenam quando Sir Lineu se aproxima e conversam com **E**.
 
-Depois dos três rituais não há cena final passiva: Sir Lineu fica **livre para passear** pelo mundo 3D restaurado,
-com fogos de artifício (partículas) sobre o castelo. Quando o jogador quiser encerrar, fala com Volumar na Praça do
-Castelo e o "FIM" aparece sobre o próprio mundo 3D.
+De volta a Planícia não há cena final passiva: Sir Lineu fica **livre para passear** pelo mundo 3D restaurado,
+com fogos de artifício (partículas) sobre o castelo. Quando o jogador quiser encerrar, fala com o espírito de Volumar
+na Praça do Castelo e o "FIM" aparece sobre o próprio mundo 3D.
 
 ## Como executar
 
@@ -104,7 +116,7 @@ ESC encerra a demonstração.
 
 ### Controles gerais
 - **Prólogo**: SETAS andam, ESPAÇO pula, E conversa com os aldeões
-- **Fase IX**: o MOUSE gira a câmera (fica capturado durante o jogo; M solta/prende), W/A/S/D andam (SHIFT corre), clique ou ESPAÇO lançam raios, RODA altera o FOV; na Restauração, **E** abre o ritual do altar próximo e **ESC** fecha o ritual; **E** também conversa com os aldeões e, no passeio final, com Volumar (encerra a jornada)
+- **Fase IX**: depois de derrotar Vorax, **E** o sela no último cristal; o MOUSE gira a câmera (fica capturado durante o jogo; M solta/prende), W/A/S/D andam (SHIFT corre), clique ou ESPAÇO lançam raios, RODA altera o FOV; entre no portal para o Limbo; lá, **E** toca as armas, lê o livro e abre o ritual do altar próximo, e **ESC** fecha o ritual; **E** também conversa com os aldeões e, no passeio final, com Volumar (encerra a jornada)
 - **ESPAÇO / ENTER / clique**: avança os diálogos (TAB pula o diálogo)
 - **H**: pergaminho com o conceito da fase
 - **F5**: reinicia a fase
@@ -192,6 +204,21 @@ Na Fase IX o pipeline ganhou também:
   quádrico (30 a 90 faces), os blocos estáticos e a névoa;
 - **descarte por visibilidade (frustum culling)**: antes de transformar os vértices de um objeto, sua esfera
   envolvente é testada contra o campo de visão (`Renderer3D.visible`);
+- **modelos montados de peças modulares** (`tools/bake_cenario.py`): castelo, casas, moinho, torres e poço são
+  listas de peças dos kits da Kenney, cada uma posta na cena por M = T·Ry·S, soldadas, normalizadas para as
+  medidas do jogo e simplificadas por erro quádrico em duas malhas: a completa (até 4x mais faces), desenhada
+  quando a Fase IX roda na GPU, e a simplificada, usada pelo renderizador por software;
+- **água dos lagos** calculada a cada quadro: malha polar (anéis × setores), gradiente de profundidade, normais
+  perturbadas por ondas senoidais, reflexo do céu pela aproximação de **Fresnel (Schlick)**, brilho do Sol por
+  **Blinn-Phong** e uma faixa de espuma pulsando na margem. Na GPU, o mesmo cálculo é feito **por pixel** num
+  shader próprio (`WATER_FS` em `engine/render_gpu.py`): a normal vem da derivada de uma soma de ondas senoidais
+  direcionais, com cáusticas no raso e espuma recortada por ruído;
+- **som posicional**: cada chafariz, braseiro e foco de fogo é uma fonte sonora no mundo. O volume cai com a
+  distância (g = 1/(1 + (d/d½)²)) e o panorama esquerda/direita vem do produto escalar da direção da fonte com o
+  vetor "direita" da câmera (s = f × up, o mesmo do lookAt); fontes do mesmo tipo somam num canal do mixer;
+- **efeitos nos cristais**: faíscas (partículas com empuxo e arrasto, brilho aditivo) e fragmentos em órbita,
+  cada um com a matriz T(centro)·Ry(ωt + φ)·T(r, h(t), 0)·Ry(giro próprio)·S; e pólen luminoso flutuando em volta
+  do jogador;
 - **grama e flores procedurais** (triângulos gerados por célula do mapa), com as pontas balançando ao vento por
   deformação de vértices, e **escala não uniforme animada** nos reinos achatados (tremem a cada cristal absorvido e
   recuperam a altura quando o feitiço se desfaz);
@@ -204,10 +231,31 @@ Na Fase IX o pipeline ganhou também:
   binário), percorre o grafo de cena, interpola os quadros-chave (linear e SLERP nos quatérnios), calcula o
   skinning e grava as poses em `assets/models/vorax_anim.npz`, em duas versões (malha completa e simplificada). No
   jogo, a pose é interpolada entre dois quadros (v(t) = (1-α)·A + α·B).
-  O modelo original só traz o voo; o ataque, o dano e a morte são **animações sintéticas** criadas no script:
-  sobre o voo, somam-se rotações a ossos específicos (q' = q · q(eixo, θ(t)), com envelopes suaves no tempo).
-  No ataque Vorax recua o pescoço, abre a mandíbula e dá o bote, e a bola de fogo sai da ponta do focinho na pose
-  daquele instante. No dano ele recua a cabeça e, na morte, fecha as asas e tomba o pescoço.
+  Do modelo original vêm o voo e as poses em terra (parado, andando e correndo); os golpes são **animações
+  sintéticas** criadas no script: sobre uma animação base, somam-se rotações a ossos específicos
+  (q' = q · q(eixo, θ(t)), com envelopes suaves no tempo - sino, rampa e platô). No ar: cuspida (recua o pescoço,
+  abre a mandíbula e dá o bote), sopro rasante, dano e morte. Em terra: **garras** (empina, ergue as patas e desce
+  o golpe), **sopro de fogo** (puxa o ar e solta o jato com a cabeça baixa), **rugido** (abre as asas),
+  **chicotada de cauda**, dano e morte. O fogo sai sempre da ponta do focinho na pose daquele instante.
+- **Volumar aliado e a cutscene**: na batalha Volumar (animação esquelética) acompanha o jogador, cura o jogador e
+  alterna **seis magias**, cada uma com um círculo mágico (decal aditivo girando) e partículas próprias: Esfera
+  Arcana (mira à frente do alvo), Mísseis Arcanos (teleguiados: a velocidade gira aos poucos para o alvo), Pilar de
+  Luz (círculo dourado sob Vorax e feixe vertical), Canhão Arcano (círculos azuis aos pés de Volumar e raio do
+  cajado, acerto por distância ponto-segmento), Chuva de Estrelas (círculo roxo no céu) e Prisão de Runas (runas em
+  órbita ligadas a Vorax por correntes de luz, que o imobilizam por 2 s). Quando Vorax fica furioso, uma **cutscene** com
+  câmera de cinema (seis tomadas, faixas pretas, falas que congelam a cena) mostra Vorax derrubado, o selo de
+  Volumar se quebrando, a revelação de que Volumar descende de Lúmen - o deus da Luz que virou Vorax -, um duelo de
+  feitiços (esferas mágicas contra bolas de fogo, que se chocam no ar e no escudo) e a SUPER RAJADA que mata Volumar. Derrotado,
+  Vorax é **selado** (tecla E): três círculos mágicos (decais girando em alturas diferentes) o cercam, ele encolhe
+  (escala) e sobe para dentro de um cristal vermelho. Volumar volta como espírito (sem iluminação, em tons claros).
+- **IA de Vorax** (máquina de estados): no ar ele circula cuspindo fogo, paira cuspindo **leques** de bolas de fogo
+  (giro do vetor de velocidade em torno de y), faz **voos rasantes** soprando fogo e deixando o chão em chamas e,
+  furioso (metade da vida), lança uma **chuva de meteoros** com alvos marcados no chão. Depois de alguns ataques
+  aéreos ele **pousa** perto do jogador (onda de choque) e luta em terra: anda/corre até o jogador, ataca com as
+  garras quem estiver na frente (com um segundo golpe quando furioso), com a cauda quem estiver atrás e com o
+  sopro de fogo de média distância, que varre devagar atrás do jogador; então levanta voo de novo. Os acertos
+  usam geometria simples: distância ponto-segmento (jato de fogo, corpo comprido em terra), produto escalar e
+  vetorial com a frente do dragão (alcance e lado da garra/cauda).
 
 Para refazer os modelos animados depois de trocar o `.glb`: `python tools/bake_gltf.py`.
 
@@ -223,15 +271,11 @@ Na Restauração de Planícia:
 - **sombras planares**: cada objeto é projetado no chão ao longo da luz e o contorno é o **fecho convexo**
   (cadeia monótona de Andrew, `cg.convex_hull`) dos pontos projetados;
 - **mundo sem sol**: enquanto o feitiço vale, as cores são misturadas com a própria luminância e escurecidas.
-- **santuários**: montados com modelos baixados; a base segue o círculo de invocação em FBX (lido por um conversor
-  próprio, `tools/bake_fbx.py`, que extrai o perfil dos degraus e a posição dos círculos menores), mas a malha é
-  gerada no jogo como **superfície de revolução** (`dais_mesh`): cada degrau é um espelho vertical e um piso em
-  anel, e os círculos menores são crescentes fechados - a malha convertida tinha frestas entre os degraus. A altura
-  do chão em que o jogador pisa sai da mesma tabela de degraus; muros, pilares, altar, velas e estátuas são normalizados para
-  altura 1 por `tools/bake_gltf.py` e encaixados por escala não uniforme; o conjunto é posicionado por M = T·Ry
-  (a frente aponta para a praça); o chão tem altura (o perfil dos degraus do próprio modelo), calculada levando o
-  ponto às coordenadas locais do santuário (a transformação inversa); sobe-se um degrau por vez; as runas das paredes
-  são letras do Futhark antigo, ordenadas no algoritmo do pintor junto com a face onde estão gravadas;
+- **altares do Limbo**: montados com modelos baixados; a base segue o círculo de invocação em FBX (lido por um
+  conversor próprio, `tools/bake_fbx.py`, que extrai o perfil dos degraus e a posição dos círculos menores), mas a
+  malha é gerada no jogo como **superfície de revolução** (`dais_mesh`): cada degrau é um espelho vertical e um piso
+  em anel - a malha convertida tinha frestas entre os degraus. (Os três santuários que ficavam no mundo real foram
+  removidos: os rituais agora acontecem no Limbo.)
 - **círculos mágicos**: quadros de uma folha de sprites baixada, tingidos com a cor de cada altar (o alfa vira
   intensidade) e aplicados no chão como decal por lançamento de raios; quanto mais perto, mais "carregado" é o quadro
   usado; a rotação é aplicada aos eixos (u, v) da textura e o brilho é somado à tela (mistura aditiva);
@@ -255,7 +299,8 @@ engine/
 scenes/
   abertura.py, menu.py, intro.py, ending.py
   fase1_raster.py ... fase9_camera.py
-  fase9_rituais.py      os três rituais da Restauração de Planícia
+  fase9_rituais.py      os cinco rituais dos altares do Limbo
+  fase9_limbo.py        o Limbo dos deuses: ilha flutuante, pentagrama, altares, armas, livro e portais
 tools/
   bake_gltf.py          leitor de glTF/GLB + skinning: pré-calcula as animações e simplifica a vegetação
 assets/                 sprites, fontes, modelos (fontes .glb em assets/models/src) e licenças
@@ -267,16 +312,28 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
   vilarejo, castelo e masmorra
 - **Cethiel**, *Dragon - Fully Animated* (OpenGameArt.org), licença CC0: o dragão Vorax
 - **Vorax 3D**: MattBas, *Simple 3D Dragon Model* (OpenGameArt.org), licença **CC-BY-SA 4.0**: modelo glTF com
-  esqueleto e voo. Recolorido em vermelho-sangue e com as animações de ataque, dano e morte criadas por
-  `tools/bake_gltf.py` (adaptação distribuída sob a mesma licença; ver `assets/licencas/MattBas_CC-BY-SA.txt`)
+  esqueleto, voo e poses em terra (parado, andando, correndo). Recolorido em vermelho-sangue e com as animações de
+  ataque, sopro, garras, rugido, cauda, dano e morte criadas por `tools/bake_gltf.py` (adaptação distribuída sob a mesma licença; ver `assets/licencas/MattBas_CC-BY-SA.txt`)
 - **Demais modelos 3D** (CC0), lidos de OBJ/MTL e simplificados por `engine/model.py`:
-  - Volumar: Quaternius, *RPG Characters* (Wizard), com o manto tingido de roxo e um chapéu modelado no jogo
-  - Castelo, moinho, torre, casas, poço, rochas e montanhas: Kay Lousberg, *KayKit Medieval Builder Pack*
+  - Armas dos deuses e livro (Poly Pizza; `tools/bake_gltf.py armas`): Quaternius, *Staff*, *Dagger* e *Open Book* (CC0); iPoly3D, *Crystal* (CC0, o prisma); Zsky, *Enchanted Bow* (**CC-BY**); jeremy, *Paint brush* (**CC-BY**); Chris Lee, *Sword Gold* (**CC-BY**) - ver `assets/licencas/Armas_Limbo.txt`
+  - Volumar: Quaternius, *RPG Characters* (Wizard), com o manto tingido de roxo; na Fase IX, a versão animada
+    (*Animated Wizard*, Poly Pizza, licença **CC-BY**: parado, andando, correndo, magias, dano e morte), convertida
+    por `tools/bake_gltf.py` para `assets/models/volumar_anim.npz`; chapéu: Poly by Google,
+    *Wizard hat* (Poly Pizza), licença **CC-BY 3.0**, tingido de roxo
+  - Cenário da Fase IX, montado peça por peça e simplificado por `tools/bake_cenario.py` (originais em
+    `assets/models/src/cenario`; ver `assets/licencas/Cenario_Fase9.txt`):
+    - fortaleza de Volumar (muralha com torres redondas, casa do portão com grade e ponte levadiça, pátio com
+      duas alas e a torre de menagem), torres de vigia, moinho e poço: Kenney, *Castle Kit* e *Fantasy Town Kit* (CC0)
+    - casas (térreo de pedra, andar de madeira, telhado e chaminé): Kenney, *Fantasy Town Kit* (CC0)
+    - canteiros de flores, grupos de pedras e vitórias-régias: Kenney, *Nature Kit* (CC0)
+    - montanhas (com neve recolorida pela altura) e nuvens: Quaternius, *Mountains* e *Cloud* (Poly Pizza, CC0);
+      Cristais Dimensionais (prisma hexagonal): iPoly3D, *Crystal* (Poly Pizza, CC0); gnômon do relógio de
+      sol: Kenney, *Column Thin* (CC0)
   - Aldeões 3D animados: Kenney, *Mini Characters* (personagens glTF com esqueleto e animações; usamos andar,
     parado e aceno), processados por `tools/bake_gltf.py`
   - Base dos santuários: City Building Game Art, *Magic Summoning Circle* (OpenGameArt, CC0), convertido do FBX
     por `tools/bake_fbx.py` (a textura das runas não vem no pacote; as runas brilhantes são o círculo mágico abaixo)
-  - Santuários dos altares: Kenney, *Castle Kit* (muros, recoloridos para pedra cinza) e
+  - Peças dos altares do Limbo: Kenney, *Castle Kit* (muros, recoloridos para pedra cinza) e
     *Graveyard Kit* (pilares, altar de pedra e velas), CC0; estátuas: Zach Miller, *Anubis Statue* (Poly Pizza),
     licença **CC-BY 3.0**; processados por `tools/bake_gltf.py` (originais em `assets/models/src/santuario`)
   - Árvores e arbustos: Quaternius (*Tree*, *Autumn Tree*, *Dead Tree* e *Bush*, via Poly Pizza), recoloridos e
@@ -288,9 +345,11 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
   - legoluft: *Atmospheric Puzzles* (VII–VIII)
   - cynicmusic: *Dramatic Boss Encounter* (batalha contra Vorax)
   - Trevor Lentz: *Of Stone (Strings Loop)* (abertura "A Lenda") - CC-BY 4.0
+  - cynicmusic (The Cynic Project / cynicmusic.com / pixelsphere.org): *Sirens in Darkness* (o Limbo dos deuses)
 - **Narração da abertura**: voz *Eliel*, gerada com ElevenLabs (texto em `ROTEIRO_ABERTURA.md`)
 - **Efeitos sonoros** (CC0, mais de 100 arquivos em `assets/sfx`, recortados e normalizados para o jogo):
   - Kenney: *RPG Audio*, *Impact Sounds*, *Interface Sounds*, *UI Audio*, *Music Jingles*, *Digital Audio* e *Sci-fi Sounds*
-  - OpenGameArt: rubberduck (*80 CC0 RPG SFX*, *100 CC0 SFX*), Julien Matthey (bola de fogo), AntumDeluge (fogo crepitando, bater de asas), Almitory (feitiço), Ogrebane (teletransporte), IgnasD (portal), themightyglider (martelo na bigorna), VishwaJai (asas do dragão), StarNinjas (rosnados), Darsycho (rugidos), Thimras (ambientes de pássaros, rio e vento), isaiah658 (pássaros), JaggedStone (ambiente de masmorra), SketchMan3 (vento), pyranostudios (whoosh); círculo mágico: gfroad, *teleport circle - sprite sheet* (OpenGameArt, CC0); sussurros dos altares montados a partir de eugeneloza (*Voices of Madness*) e Nocturnal_Vanguard (*Ghostly Humming*), com eco e emenda de loop feitos em código
+  - Batalha contra Vorax (magias de Volumar, vozes e golpes de Vorax; CC0, preparados por `tools/bake_sons_batalha.py`): untamedpixels, *150 Combat Sound Effects* (reúne lentikula - *Basic/Druid/Healing Spell Impacts* e *Sci-Fi Weapon Shots* -, Kenney - *Impact Sounds*, *RPG Audio*, *Sci-fi Sounds* -, Kronbits - *200 Free SFX* - e CoMiGo - *Bleeps and Bloops*); rubberduck, *80 CC0 creature SFX #2* (vozes de criatura deixadas mais graves); trazzz123, *CC0 Deep Monster Roar*
+  - OpenGameArt: rubberduck (*80 CC0 RPG SFX*, *100 CC0 SFX*), Julien Matthey (bola de fogo), AntumDeluge (fogo crepitando, bater de asas), Almitory (feitiço), Ogrebane (teletransporte), IgnasD (portal), themightyglider (martelo na bigorna), VishwaJai (asas do dragão), StarNinjas (rosnados), Darsycho (rugidos), Thimras (ambientes de pássaros, rio e vento), isaiah658 (pássaros), JaggedStone (ambiente de masmorra), SketchMan3 (vento), pyranostudios (whoosh), PagDev (*Fireplace Sound loop*: fogo dos braseiros); água dos chafarizes: HippoDevelopment, *Running Water - background noise* (OpenGameArt, **CC-BY 3.0**); os dois viram loops sem emenda em `tools/bake_sons.py`; círculo mágico: gfroad, *teleport circle - sprite sheet* (OpenGameArt, CC0); sussurros das armas do Limbo montados a partir de eugeneloza (*Voices of Madness*) e Nocturnal_Vanguard (*Ghostly Humming*), com eco e emenda de loop feitos em código
   - Bipes 8-bit dos pixels e fanfarra final sintetizados com numpy (`engine/audio.py`)
 - Fontes **MedievalSharp** e **Press Start 2P**, SIL Open Font License (Google Fonts)

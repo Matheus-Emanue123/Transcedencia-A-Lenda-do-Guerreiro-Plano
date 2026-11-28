@@ -139,6 +139,12 @@ def ramp(a, b):
     return f
 
 
+def hold(a, b, c, d):
+    """Envelope em platô: sobe (smoothstep) de a até b, fica em 1 até c e desce até d."""
+    up, down = ramp(a, b), ramp(c, d)
+    return lambda u: up(u) * (1.0 - down(u))
+
+
 def slerp(a, b, t):
     d = float(np.dot(a, b))
     if d < 0:                                 # caminho mais curto na esfera
@@ -306,7 +312,7 @@ def pose_vertices(g, scene, prims, G):
 
 
 # ----------------------------------------------------------------- bake
-def bake(src, dst, fps=20, cells=20, length=1.15, recolor=None, keep=None, synth=None):
+def bake(src, dst, fps=20, cells=20, length=1.15, recolor=None, keep=None, synth=None, ref=None, height=None):
     from engine.model import cluster
     g = GLB(src)
     scene = Scene(g)
@@ -355,11 +361,11 @@ def bake(src, dst, fps=20, cells=20, length=1.15, recolor=None, keep=None, synth
         frames[k] = (frames[k][0], frames[k][1][:, first])
 
     # normalização: centraliza, apoia no chão (como os outros modelos) e escala pelo comprimento (z)
-    ref_name = next((k for k in frames if 'Fly' in k), next(iter(frames)))
+    ref_name = ref or next((k for k in frames if 'Fly' in k), next(iter(frames)))
     ref = frames[ref_name][1][0]
     mn, mx = ref.min(axis=0), ref.max(axis=0)
     c = (mn + mx) / 2
-    s = length / (mx[2] - mn[2])
+    s = height / (mx[1] - mn[1]) if height else length / (mx[2] - mn[2])     # humanoides: pela altura
     shift = np.array([-c[0], -mn[1], -c[2]])
     for k in frames:
         frames[k] = (frames[k][0], (frames[k][1] + shift) * s)
@@ -416,13 +422,16 @@ def decimate_to(v, faces, cols, target):
     return best
 
 
-def bake_static(src, dst, hi=320, lo=90, recolor=None, height=1.0, two_sided=False, thin=('Wood',), thin_w=300.0):
+def bake_static(src, dst, hi=320, lo=90, recolor=None, height=1.0, two_sided=False, thin=('Wood',), thin_w=300.0,
+                rot=None):
     """Modelo parado (árvore, arbusto...) -> .npz com dois níveis de detalhe (faces <= hi e <= lo).
     Faces dos materiais em `thin` (troncos e galhos) pesam thin_w vezes mais no erro: com peso baixo os galhos
     sumiam e a copa ficava flutuando acima do tronco.
     two_sided duplica as faces invertidas (folhagem feita de cartões de um lado só)."""
     from engine import model as MDL
     v, f, c, m = static_mesh(src, recolor)
+    if rot is not None:                      # deixa o eixo comprido do modelo na vertical (y)
+        v = v @ np.asarray(rot, dtype=float).T
     v = MDL.normalize(v, height=height)
     w = [thin_w if mat in thin else 1.0 for mat in m]
     vh, fh, ch = MDL.simplify_qem(v, f, c, hi, w)
@@ -446,6 +455,14 @@ VORAX_PALETTE = {
     (52, 54, 56): (34, 30, 30),         # chifres e garras
     (216, 26, 9): (255, 214, 40),       # olhos
 }
+
+
+def volumar_color(mat, c):
+    """Manto azul do mago da Quaternius tingido de roxo (como o Volumar 2D)."""
+    r, g, b = c
+    if b > r + 10 and b > g:
+        return (int(b * 0.85 + 30), int(g * 0.45), int(b * 1.05 + 20) if b < 220 else 255)
+    return c
 
 
 def vorax_color(mat, c):
@@ -474,6 +491,54 @@ VORAX_SYNTH = {
         ('RightWingTop', 'y', 65, ramp(0.1, 0.9)), ('RightWingTop', 'x', -25, ramp(0.1, 0.9)),
         ('Neck0', 'x', 40, ramp(0.0, 0.7)), ('Neck2', 'x', 20, ramp(0.2, 0.9)),
         ('Jaw', 'x', 45, ramp(0.0, 0.4)), ('Tail0', 'x', 15, ramp(0.2, 1.0))]},
+
+    # ---- no ar: sopro contínuo num voo rasante (pescoço para baixo, boca escancarada)
+    'FlyBreath': {'base': 'Flying', 'dur': 2.0, 'base_speed': 0.8, 'bones': [
+        ('Neck0', 'x', 22, hold(0.0, 0.15, 0.85, 1.0)), ('Neck1', 'x', 12, hold(0.0, 0.15, 0.85, 1.0)),
+        ('Head', 'x', 18, hold(0.05, 0.2, 0.85, 1.0)), ('Jaw', 'x', 62, hold(0.05, 0.2, 0.88, 1.0))]},
+
+    # ---- em terra (sobre Idle: asas fechadas, quatro patas no chão)
+    # empina, ergue a pata direita e desce o golpe de garra (e a esquerda logo atrás)
+    'Claw': {'base': 'Idle', 'dur': 1.3, 'base_speed': 0.6, 'bones': [
+        ('UpperBack', 'x', -26, bump(0.0, 0.62)), ('UpperBack', 'x', 14, bump(0.48, 0.95)),
+        ('LowerBack', 'x', -8, bump(0.0, 0.62)),
+        ('RightArmTop', 'x', -95, bump(0.0, 0.6)), ('RightArmMid', 'x', -40, bump(0.0, 0.55)),
+        ('RightArmTop', 'x', 30, bump(0.5, 0.85)),
+        ('LeftArmTop', 'x', -60, bump(0.15, 0.75)), ('LeftArmTop', 'x', 25, bump(0.62, 0.95)),
+        ('Neck0', 'x', -22, bump(0.0, 0.55)), ('Neck0', 'x', 22, bump(0.45, 0.9)),
+        ('Jaw', 'x', 55, bump(0.1, 0.9)), ('Tail1', 'z', 20, bump(0.0, 1.0)),
+        ('LeftWingTop', 'y', 40, bump(0.0, 0.7)), ('RightWingTop', 'y', -40, bump(0.0, 0.7)),
+        ('LeftWingTop', 'z', 30, bump(0.0, 0.7)), ('RightWingTop', 'z', -30, bump(0.0, 0.7))]},
+    # puxa o ar (peito estufado, cabeça alta) e solta o fogo com a cabeça baixa e a boca aberta
+    'Breath': {'base': 'Idle', 'dur': 2.6, 'base_speed': 0.5, 'bones': [
+        ('UpperBack', 'x', -16, bump(0.0, 0.3)), ('Neck0', 'x', -30, bump(0.0, 0.3)),
+        ('Head', 'x', -15, bump(0.0, 0.3)),
+        ('Neck0', 'x', 26, hold(0.2, 0.32, 0.88, 1.0)), ('Neck1', 'x', 10, hold(0.2, 0.32, 0.88, 1.0)),
+        ('Head', 'x', -12, hold(0.2, 0.32, 0.88, 1.0)),
+        ('Jaw', 'x', 30, bump(0.05, 0.28)), ('Jaw', 'x', 64, hold(0.22, 0.32, 0.9, 1.0)),
+        ('Tail1', 'z', 14, bump(0.2, 1.0))]},
+    # rugido de desafio: empina, abre as asas e escancara a boca
+    'Roar': {'base': 'Idle', 'dur': 1.8, 'base_speed': 0.5, 'bones': [
+        ('UpperBack', 'x', -22, hold(0.0, 0.25, 0.75, 1.0)), ('Neck0', 'x', -34, hold(0.05, 0.3, 0.75, 1.0)),
+        ('Head', 'x', -18, hold(0.05, 0.3, 0.75, 1.0)), ('Jaw', 'x', 66, hold(0.12, 0.3, 0.8, 0.95)),
+        ('LeftWingTop', 'y', 45, hold(0.0, 0.3, 0.7, 1.0)), ('RightWingTop', 'y', -45, hold(0.0, 0.3, 0.7, 1.0)),
+        ('LeftWingTop', 'z', 30, hold(0.0, 0.3, 0.7, 1.0)), ('RightWingTop', 'z', -30, hold(0.0, 0.3, 0.7, 1.0)),
+        ('Tail0', 'x', -10, hold(0.0, 0.3, 0.7, 1.0))]},
+    # recua a cabeça com o golpe (em terra)
+    'HitGround': {'base': 'Idle', 'dur': 0.6, 'base_speed': 1.0, 'bones': [
+        ('Neck0', 'x', -36, bump(0.0, 0.8)), ('Head', 'x', -22, bump(0.0, 0.7)),
+        ('Jaw', 'x', 38, bump(0.0, 0.8)), ('UpperBack', 'x', -8, bump(0.0, 0.8)), ('Tail1', 'z', -20, bump(0.0, 0.9))]},
+    # morte em terra: o peito desaba, o pescoço tomba e a cauda cai
+    'DeathGround': {'base': 'Idle', 'dur': 1.6, 'base_time': lambda t, bd: 0.0, 'bones': [
+        ('UpperBack', 'x', 18, ramp(0.0, 0.6)), ('Neck0', 'x', 45, ramp(0.05, 0.7)), ('Neck2', 'x', 20, ramp(0.2, 0.9)),
+        ('Head', 'x', 15, ramp(0.3, 0.9)), ('Jaw', 'x', 45, ramp(0.0, 0.4)), ('Tail0', 'x', -10, ramp(0.2, 1.0)),
+        ('LeftWingTop', 'y', 35, ramp(0.1, 0.8)), ('RightWingTop', 'y', -35, ramp(0.1, 0.8))]},
+    # chicotada de cauda: enrola a cauda de um lado e varre para o outro
+    'Tail': {'base': 'Idle', 'dur': 1.1, 'base_speed': 0.6, 'bones': [
+        ('Tail0', 'z', 35, bump(0.0, 0.45)), ('Tail1', 'z', 30, bump(0.0, 0.45)), ('Tail2', 'z', 25, bump(0.0, 0.45)),
+        ('Tail0', 'z', -55, bump(0.35, 0.95)), ('Tail1', 'z', -45, bump(0.38, 0.95)),
+        ('Tail2', 'z', -40, bump(0.4, 1.0)), ('Tail3', 'z', -30, bump(0.42, 1.0)),
+        ('LowerBack', 'y', -12, bump(0.3, 0.95)), ('Neck0', 'y', 18, bump(0.3, 0.95))]},
 }
 
 # Vegetação (Quaternius, CC0). As cores originais são escuras e apagadas: trocamos por material
@@ -540,8 +605,11 @@ SANTUARIO = [   # (origem em assets/models/src/santuario, destino, faces hi, fac
 
 # (origem .glb, destino .npz, opções de bake)
 MANIFEST = [
+    ('assets/models/src/volumar_wizard.glb', 'assets/models/volumar_anim.npz',
+     {'recolor': volumar_color, 'ref': 'Idle', 'height': 1.0, 'cells': 18,
+      'keep': ['Idle', 'Walk', 'Run', 'Spell1', 'Spell2', 'Staff_Attack', 'RecieveHit', 'Death']}),
     ('assets/models/src/vorax_dragon.glb', 'assets/models/vorax_anim.npz',
-     {'recolor': vorax_color, 'keep': ['Flying'], 'synth': VORAX_SYNTH, 'length': 1.5, 'cells': 30}),
+     {'recolor': vorax_color, 'keep': ['Flying', 'Idle', 'Walk', 'Run'], 'synth': VORAX_SYNTH, 'length': 1.5, 'cells': 30}),
 ]
 
 
@@ -551,8 +619,28 @@ def pack_faces(d, pre, faces, cols):
     d[pre + 'c'] = np.array(cols, dtype=np.uint8)
 
 
+# Armas dos deuses antigos e o livro (Limbo). Poly Pizza: Quaternius (CC0), iPoly3D (CC0), Chris Lee (CC-BY),
+# Zsky (CC-BY) e jeremy (CC-BY). (origem em assets/models/src/limbo, destino, faces hi, faces lo, rotação[, altura])
+ROT_Z90 = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]          # x -> y
+ROT_X90 = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]          # -z -> y (ponta para cima)
+ARMAS = [
+    ('staff_q', 'arma_origo', 220, 90, None),          # Cajado da Centelha (Quaternius, "Staff")
+    ('bow_ench', 'arma_lineia', 400, 140, None),       # Arco do Horizonte (Zsky, "Enchanted Bow")
+    ('brush_jeremy', 'arma_croma', 208, 80, ROT_Z90),  # Pincel (jeremy, "Paint brush")
+    ('crystal_a', 'arma_prisma', 106, 60, None),       # Prisma (iPoly3D, "Crystal")
+    ('dagger_q1', 'arma_bezia', 500, 160, None),       # Adaga Dupla Curva (Quaternius, "Dagger")
+    ('sword_gold', 'arma_lumen', 296, 120, ROT_X90),   # Espada Solar (Chris Lee, "Sword Gold")
+    ('book_q2', 'livro_geometras', 472, 160, None, 0.18),   # A Arte dos Geômetras (Quaternius, "Open Book")
+]
+
+
 if __name__ == '__main__':
-    if len(sys.argv) == 2 and sys.argv[1] == 'santuario':      # só as peças dos santuários
+    if len(sys.argv) == 2 and sys.argv[1] == 'armas':          # só as armas do Limbo
+        for src, dst, hi, lo, rot, *h in ARMAS:
+            bake_static(os.path.join(ROOT, 'assets/models/src/limbo', src + '.glb'),
+                        os.path.join(ROOT, 'assets/models', dst + '.npz'), hi, lo, rot=rot, thin=(),
+                        height=h[0] if h else 1.0)
+    elif len(sys.argv) == 2 and sys.argv[1] == 'santuario':    # só as peças dos santuários
         for src, dst, hi, lo, recolor, yaw, cen in SANTUARIO:
             bake_piece(os.path.join(ROOT, 'assets/models/src/santuario', src + '.glb'),
                        os.path.join(ROOT, 'assets/models', dst + '.npz'), hi, lo, recolor, yaw, cen)

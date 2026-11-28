@@ -7,9 +7,10 @@ reinos - vilarejos 2D deitados no chão, onde os planicianos (sprites 2D)
 continuam andando - e selou a magia em três Cristais Dimensionais espalhados
 pelos confins do mapa. Lineu atravessa florestas, lagos e campos para absorver
 os cristais... e descobre que existe um quarto: o próprio Vorax.
-Derrotado, Vorax deixa três marcas no mundo, desfeitas na RESTAURAÇÃO DE PLANÍCIA
-por três rituais (ver fase9_rituais.py): Modificadores, Sistemas de Partículas e
-Iluminação/Sombra.
+Derrotado, Vorax é selado num cristal - um deus antigo não pode morrer. Sem dono, as cinco
+Artes deixam Planícia em caos; Lineu atravessa um portal até o LIMBO dos deuses (fase9_limbo.py),
+lê "A Arte dos Geômetras" e desperta as cinco armas divinas com cinco rituais (fase9_rituais.py):
+Partículas, Raios e reflexão, Modelos de cor, Modificadores e Iluminação/Sombra.
 
 Técnicas: modelos OBJ/glTF simplificados (uma malha fixa por objeto), back-face culling, algoritmo do
 pintor, Lambert + névoa, mapeamento de textura com perspectiva correta (os
@@ -33,48 +34,78 @@ from engine import cg, audio, scenery
 from engine import model as MDL
 from engine import particles as PX
 from scenes import fase9_rituais as RT
+from scenes import fase9_limbo as LB
 
 VIEW = pygame.Rect(0, 40, W, H - 40)
-WORLD = (-92.0, 92.0, -48.0, 136.0)      # limites do mapa: x mín, x máx, z mín, z máx
-CASTLE = np.array([0.0, 0.0, 30.0])
-LAKES = [(24.0, 4.0, 10.5, 7.5), (38.0, 80.0, 11.0, 7.0)]      # centro x, z e semi-eixos
-ALTARS = [(-80.0, 14.0), (80.0, 70.0), (0.0, 124.0)]           # onde estão os Cristais Dimensionais
+# ESPAÇAMENTO do mapa: as posições do layout original são multiplicadas por K (o tamanho dos objetos
+# não muda). Grupos que precisam ficar juntos (a fazenda com o lago e o jato d'água, os escombros de
+# cada reino, a vila do norte) movem só a âncora: P = âncora·K + deslocamento.
+K = 1.5
+
+
+def at(x, z):
+    """Posição do layout original -> posição no mapa espaçado."""
+    return (x * K, z * K)
+
+
+def rel(anchor, dx, dz):
+    """Ponto preso a uma âncora já espaçada (o deslocamento local não é ampliado)."""
+    return (anchor[0] + dx, anchor[1] + dz)
+
+
+WORLD = (-92.0 * K, 92.0 * K, -48.0 * K, 136.0 * K)      # limites do mapa: x mín, x máx, z mín, z máx
+CASTLE = np.array([0.0, 0.0, 30.0 * K])
+# fortaleza (castle_big, escala 8): muralha em x -16,8..16,8 e z +-14,6/+19,6 do centro; a ponte levadiça
+# desce até CASTLE z - 19,6. Medido do próprio modelo; serve de colisão (o pátio fica fechado pela grade).
+CASTLE_BOX = (-17.0, 17.0, CASTLE[2] - 14.6, CASTLE[2] + 19.8)
+SPAWN = (0.0, -30.0 * K)
 EYE_H = 1.8
 # santuários: aresta máxima das faces de cada peça (as maiores são subdivididas, ver shrine_mesh). O muro
 # precisa de faces pequenas (as estátuas ficam encostadas nele).
 SHRINE_MAX_EDGE = {'muro': 1.2}
 ZBUF_DIST = {True: 24.0, False: 12.0}   # personagens mais perto que isso (gráficos bonitos / simplificados) usam z-buffer
-VOLUMAR_POS = np.array([4.0, 0.0, -22.0])
+VOLUMAR_POS = np.array([4.0, 0.0, SPAWN[1] + 8.0])
 DRAGON_SCALE = 9.0
+WIZ_SCALE = 2.76       # Volumar animado (altura 1 no .npz) com a mesma altura do modelo estático antigo
+WIZ_HAT_Y = 0.133      # o chapéu fica um pouco abaixo do topo da cabeça (fração da altura)
+DRAGON_LOOPS = ('Flying', 'Idle', 'Walk', 'Run')                     # animações contínuas (de fundo)
+DRAGON_GROUND = ('Idle', 'Walk', 'Run', 'Claw', 'Breath', 'Roar', 'Tail', 'HitGround', 'DeathGround')
 STRETCH = 2.8          # alongamento anamórfico: o desenho no chão fica legível da altura dos olhos
 
 # reinos achatados: nome, centro (x, z), largura, tipo da imagem e habitantes 2D
 KINGDOMS = [
-    {'name': 'Vila de Planícia (achatada)', 'c': (-27.0, -4.0), 'w': 22.0, 'kind': 'village',
+    {'name': 'Vila de Planícia (achatada)', 'c': at(-27.0, -4.0), 'w': 22.0, 'kind': 'village',
      'folk': ['princess', 'smith', 'scout', 'knight2']},
-    {'name': 'Castelo de Planícia (achatado)', 'c': (12.0, 58.0), 'w': 24.0, 'kind': 'castle',
+    {'name': 'Castelo de Planícia (achatado)', 'c': at(12.0, 58.0), 'w': 24.0, 'kind': 'castle',
      'folk': ['king', 'knight2', 'princess']},
-    {'name': 'Fazenda Plana (achatada)', 'c': (30.0, -20.0), 'w': 15.0, 'kind': 'farm',
+    {'name': 'Fazenda Plana (achatada)', 'c': at(30.0, -20.0), 'w': 15.0, 'kind': 'farm',
      'folk': ['scout', 'slime']},
-    {'name': 'Burgo de Pixelburgo (achatado)', 'c': (-64.0, 36.0), 'w': 26.0, 'kind': 'burgo',
+    {'name': 'Burgo de Pixelburgo (achatado)', 'c': at(-64.0, 36.0), 'w': 26.0, 'kind': 'burgo',
      'folk': ['illusionist', 'princess', 'smith', 'knight2']},
-    {'name': 'Bosque dos Cogumelos (achatado)', 'c': (66.0, 44.0), 'w': 22.0, 'kind': 'bosque',
+    {'name': 'Bosque dos Cogumelos (achatado)', 'c': at(66.0, 44.0), 'w': 22.0, 'kind': 'bosque',
      'folk': ['slime', 'scout', 'slime']},
-    {'name': 'Cripta de Retângula (achatada)', 'c': (-56.0, 108.0), 'w': 24.0, 'kind': 'cripta',
+    {'name': 'Cripta de Retângula (achatada)', 'c': at(-56.0, 108.0), 'w': 24.0, 'kind': 'cripta',
      'folk': ['ghost', 'bat', 'demon']},
-    {'name': 'Forja de Vetória (achatada)', 'c': (56.0, 104.0), 'w': 20.0, 'kind': 'forja',
+    {'name': 'Forja de Vetória (achatada)', 'c': at(56.0, 104.0), 'w': 20.0, 'kind': 'forja',
      'folk': ['smith', 'knight2', 'smith']},
 ]
+FARM = KINGDOMS[2]['c']
+HAMLET = at(16.0, 84.0)            # vila do norte: chafariz, braseiro e casa
+# o lago do sul fica preso à Fazenda Plana: o jato d'água do Ritual da Água sai da margem dele
+LAKES = [(*rel(FARM, -6.0, 24.0), 10.5, 7.5), (*at(38.0, 80.0), 13.5, 8.5)]   # centro x, z e semi-eixos
+ALTARS = [at(-80.0, 14.0), at(80.0, 70.0), at(0.0, 124.0)]     # onde estão os Cristais Dimensionais
 # três santuários antigos, longe da praça: noroeste (além do castelo), leste (depois do lago) e sudoeste
-ALTAR_POS = {'forma': (-30.0, 50.0), 'agua': (48.0, 10.0), 'luz': (-22.0, -34.0)}
+ALTAR_POS = {'forma': at(-30.0, 50.0), 'agua': at(48.0, 10.0), 'luz': at(-22.0, -34.0)}
 SHRINE_H = 1.125        # altura do piso superior do círculo de invocação (o altar fica em cima, no centro)
 SHRINE_EXT = 9.45       # raio total do círculo de invocação (com os três círculos menores)
-PLAZA = (0.0, 6.0)
+PLAZA = at(0.0, 6.0)
 ALTAR_COL = {'forma': (190, 120, 255), 'agua': (110, 190, 255), 'luz': (255, 215, 110)}
 CIRCLE_R = 3.2                                                                   # raio do círculo mágico
 SAT_R = 1.95                                                                     # raio dos círculos menores
-OBELISK = (-9.0, -2.0, 7.0)                                                      # x, z e altura
-VFIRES = [(24.0, -14.5), (30.0, -19.0), (34.5, -24.5)]                           # fogo de Vorax na Fazenda Plana
+OBELISK = (*at(-9.0, -2.0), 7.0)                                                 # x, z e altura
+VFIRES = [rel(FARM, -6.0, 5.5), rel(FARM, 0.0, 1.0), rel(FARM, 4.5, -4.5)]   # fogo de Vorax na Fazenda Plana
+NOZZLE = rel(FARM, -8.0, 15.2)                                                   # bocal do jato, na margem do lago
+PATH_Z = (SPAWN[1], CASTLE[2] - 19.4)                                             # caminho: do início até o castelo
 VILLAGER_KINDS = ['female_a', 'female_c', 'female_e', 'male_a', 'male_c', 'worker']
 VILLAGER_NAMES = ['Lia', 'Bento', 'Rufus', 'Euclides', 'Marta', 'Tomé', 'Clara', 'Joaquim', 'Isadora', 'Pedro',
                   'Beatriz', 'Otávio', 'Helena', 'Caio', 'Rosa', 'Vicente', 'Aurora', 'Gaspar', 'Dália', 'Brás',
@@ -202,7 +233,8 @@ class Fase9(Phase):
         "Iluminação: Lambert + névoa. A grama balança por deformação de vértices.\n"
         "Os reinos achatados são TEXTURAS 2D mapeadas no chão com perspectiva correta (um raio por pixel). "
         "Vorax é animado por ESQUELETO: cada vértice segue até 4 ossos com pesos (v' = Σ wᵢ·Gᵢ·Bᵢ⁻¹·v). As poses são "
-        "pré-calculadas em quadros-chave e o jogo interpola entre eles: v(t) = (1-α)·A + α·B.\n\n"
+        "pré-calculadas em quadros-chave e o jogo interpola entre eles: v(t) = (1-α)·A + α·B. Os golpes (garras, sopro, "
+        "cauda) somam rotações a ossos sobre as poses do modelo, e uma máquina de estados escolhe o próximo ataque.\n\n"
         "Controles: W/A/S/D andam (SHIFT corre), o MOUSE gira a câmera (M solta/prende o mouse; as SETAS também giram), RODA do mouse altera o FOV "
         "(zoom), ESPAÇO ou clique esquerdo lança raios mágicos, C mostra/oculta os parâmetros da câmera."
     )
@@ -222,9 +254,9 @@ class Fase9(Phase):
         self.hq = self.game.hq                 # qualidade gráfica escolhida nas Configurações
         self.r = self.make_renderer()          # GPU (Z-buffer) ou software (pintor), ver make_renderer
         self.r.fog_color = (182, 200, 228)
-        self.r.fog_start, self.r.fog_end = 45, 150
+        self.r.fog_start, self.r.fog_end = 50, 160
         self.r.fog_max = 0.93                  # no fim da névoa os objetos quase somem: dá para não desenhá-los
-        self.r.light = cg.normalize((0.55, 0.62, 0.55))
+        self.r.light = cg.normalize((-0.42, 0.68, -0.6))   # Sol a sudoeste: ilumina a fachada que se vê ao chegar
         self.r.ambient = 0.42
         self.r.hq = self.hq
         # Sem troca de malha pela distância (LOD) no cenário: cada objeto tem UMA malha, sempre a mesma.
@@ -232,7 +264,7 @@ class Fase9(Phase):
         # forma e de tamanho enquanto o jogador andava. O custo fica baixo porque o cenário parado é
         # fundido em blocos (uma chamada por bloco) e a névoa corta o que está longe.
         self.grass_r = 30 if self.hq else 17   # até onde a grama é desenhada
-        self.pos = np.array([0.0, EYE_H, -30.0])
+        self.pos = np.array([SPAWN[0], EYE_H, SPAWN[1]])
         self.yaw = 0.0          # 0 = olhando para +z
         self.pitch = 4.0
         self.show_cam = True
@@ -241,8 +273,9 @@ class Fase9(Phase):
         self._skip_motion = 0
         self.build_world()
         self.crystals = [np.array([x, 2.2, z]) for x, z in ALTARS]
+        self.build_fx()
         self.warm_up()
-        self.arena = np.array([0.0, 0.0, 30.0])     # centro da batalha: o altar do último cristal absorvido
+        self.arena = CASTLE.copy()                  # centro da batalha: o altar do último cristal absorvido
         self.pulse = 0.0                            # tremor dos reinos quando um cristal é absorvido
         self.got = [False, False, False]
         self.state = 'explore'
@@ -251,6 +284,27 @@ class Fase9(Phase):
         self.fires = []
         self.hearts = 3
         self.hurt = 0
+        self.iframes = 0.0                          # invencível por um instante depois de levar dano
+        self.knock = np.zeros(3)                    # empurrão (garra, cauda): velocidade que some em knock_t
+        self.knock_t = 0.0
+        self.burns = []                             # chão em chamas (sopro, rasante, meteoros)
+        self.warns = []                             # alvos da chuva de meteoros
+        self.enraged = False
+        self.cut = None                             # cutscene em andamento (fúria de Vorax)
+        self.vbolts = []                            # projéteis das magias de Volumar
+        self.vspells = []                           # magias de Volumar em andamento
+        self.vol_mode = 'idle'                      # idle | ally | dead | spirit
+        self.volumar_dead = False
+        self.wz = {'anim': 'Idle', 'at': 0.0, 'speed': 1.0, 'base': 'Idle', 'yaw': 0.0,
+                   'cast_t': 2.5, 'heal_cd': 6.0, 'orb': 0.0}
+        self.limbo = None                           # o Limbo dos deuses antigos (fase9_limbo.py)
+        self.portal = None                          # portal para o Limbo, no mundo
+        self.croma_n = 0                            # pigmentos devolvidos no Ritual da Cor (0..3)
+        self.path_k = 1.0                           # visibilidade do caminho (some no caos, volta com Lineia)
+        self.flash = 0.0                            # clarão branco das travessias de portal
+        self.vignette = None
+        self.seal_t = None                          # selamento de Vorax (depois de derrotado)
+        self.seal_c = None                          # onde ficou o cristal com Vorax selado
         self.cool = 0
         self.dragon_dead = 0
         self.seen_flat = False
@@ -282,6 +336,10 @@ class Fase9(Phase):
     @property
     def gpu(self):
         return getattr(self.r, 'gpu', False)
+
+    def full(self, m):
+        """Malha usada para desenhar: na GPU, a completa (até 4x mais faces); no software, a simplificada."""
+        return m if self.gpu else (m.lod or m)
 
     def prewarm_gpu(self):
         """Desenha 2 quadros fora da tela ainda no carregamento: o driver compila os shaders e a geometria
@@ -333,6 +391,8 @@ class Fase9(Phase):
     def close(self):
         """Ao sair da fase (Game troca de cena): libera os recursos da GPU e esvazia os caches de classe do
         Renderer3D, que guardavam referências às malhas desta fase depois que ela já tinha saído."""
+        audio.get().stop_positional()
+        audio.get().loop('amb_fire', False)
         if self.gpu:
             self.r.release()
         Renderer3D._group_cache.clear()
@@ -341,17 +401,11 @@ class Fase9(Phase):
     # ------------------------------------------------------------------ mundo
     def build_world(self):
         rnd = random.Random(11)
-        clean = {}
-
         def L(name):
-            """Modelos do cenário; as construções passam por remove_debris (tira tábuas soltas, cacos e
-            cercas que a simplificação deixou em pedaços)."""
+            """Modelos do cenário. As construções vêm montadas de peças modulares (tools/bake_cenario.py) e
+            não passam por remove_debris: estandartes, grades e janelas são peças pequenas de propósito."""
             if name == 'pine':                   # o pinheiro é procedural (ver pine_mesh)
                 return self.veg_model('pine')
-            if name in ('house', 'mill', 'castle', 'watchtower'):
-                if name not in clean:
-                    clean[name] = MDL.remove_debris(MDL.load(name))
-                return clean[name]
             return MDL.load(name)
         self.props = []          # (modelo, matriz, (x, z), cull)
         self.colliders = []      # (x, z, raio)
@@ -370,7 +424,7 @@ class Fase9(Phase):
             self.flat.append({'m': L(name), 'x': x, 'z': z, 's': s, 'ry': ry, 'sy': sy, 'ph': rnd.uniform(0, 6)})
 
         # chão próximo: lajotas com variação suave de verde + chão distante gigante
-        s = 12.0
+        s = 12.0 * K
         verts, faces, cols = [], [], []
         for i in range(-9, 9):
             for j in range(-5, 13):
@@ -378,36 +432,29 @@ class Fase9(Phase):
                 b = len(verts)
                 verts += [(xa, 0, za), (xa, 0, za + s), (xa + s, 0, za + s), (xa + s, 0, za)]
                 faces.append((b, b + 1, b + 2, b + 3))
-                g = int(9 * math.sin(xa * 0.045 + 1.3) + 8 * math.cos(za * 0.06) + rnd.randint(-5, 5))
+                g = int(9 * math.sin(xa / K * 0.045 + 1.3) + 8 * math.cos(za / K * 0.06) + rnd.randint(-5, 5))
                 cols.append((86 + g, 160 + g, 72 + g // 2))
         self.ground = (np.array(verts, dtype=float), faces, cols)
         fv = np.array([(-500, -0.05, -500), (-500, -0.05, 500), (500, -0.05, 500), (500, -0.05, -500)], dtype=float)
         self.far_ground = (fv, [(0, 1, 2, 3)])
-        pv, pf = cg.box(3.6, 0.04, 44)
-        self.path = (pv, pf, cg.T3(0, 0.02, 0))
-        # lagos (leque de triângulos com margem de areia)
-        N = 28
-        self.lake_faces = [(0, 1 + (i + 1) % N, 1 + i) for i in range(N)]
-        self.lakes = []
-        for cx, cz, ax, az in LAKES:
-            wv, sv = [(cx, 0.03, cz)], [(cx, 0.015, cz)]
-            for i in range(N):
-                a = 2 * math.pi * i / N
-                k = 1 + 0.08 * math.sin(3 * a) + 0.05 * math.cos(5 * a)
-                wv.append((cx + ax * k * math.cos(a), 0.03, cz + az * k * math.sin(a)))
-                sv.append((cx + (ax + 1.4) * k * math.cos(a), 0.015, cz + (az + 1.4) * k * math.sin(a)))
-            self.lakes.append((np.array(sv, dtype=float), np.array(wv, dtype=float)))
+        pv, pf = cg.box(3.6, 0.04, PATH_Z[1] - PATH_Z[0])
+        self.path = (pv, pf, cg.T3(0, 0.02, (PATH_Z[0] + PATH_Z[1]) / 2))
+        # lagos: malha polar (anéis x setores) com margem de areia seca e molhada; a cor da água é
+        # calculada a cada quadro (profundidade, reflexo do céu por Fresnel, brilho do sol e espuma)
+        # na GPU a malha é bem mais fina (contorno liso); no software, a de sempre
+        res = dict(rings=18, N=144) if self.gpu else {}
+        self.lakes = [self.build_lake(cx, cz, ax, az, **res) for cx, cz, ax, az in LAKES]
         # o reino 3D de Volumar: castelo central, moinho, torres de vigia e aldeia
-        add('castle', CASTLE[0], CASTLE[2], 8.0, ry=180, col=8.0)
-        add('mill', -28, 34, 6.0, ry=30, col=4.5)
-        self.mill_pos = (-28.0, 34.0)
-        add('watchtower', 36, 40, 5.0, ry=-40, col=3.0)
-        add('watchtower', 72, -32, 5.0, ry=20, col=3.0)
-        add('watchtower', -74, 86, 5.0, ry=140, col=3.0)
-        add('house', -14, 14, 4.0, ry=20, col=3.2)
-        add('house', -21, 22, 4.0, ry=-15, col=3.2)
-        add('house', 16, 92, 4.0, ry=200, col=3.2)
-        add('well', -16, 6, 2.6, col=1.4)
+        add('castle_big', CASTLE[0], CASTLE[2], 8.0, ry=180)          # colisão: CASTLE_BOX (ver in_castle)
+        self.mill_pos = at(-28.0, 34.0)
+        add('mill', *self.mill_pos, 6.0, ry=30, col=3.0)
+        add('watchtower', *at(36, 40), 5.0, ry=-40, col=2.0)
+        add('watchtower', *at(72, -32), 5.0, ry=20, col=2.0)
+        add('watchtower', *at(-74, 86), 5.0, ry=140, col=2.0)
+        add('house', *at(-14, 14), 4.0, ry=20, col=3.2)
+        add('house_b', *at(-21, 22), 4.0, ry=-15, col=3.2)
+        add('house_b', *rel(HAMLET, 0, 8), 4.0, ry=200, col=3.2)
+        add('well', *at(-16, 6), 2.6, col=1.4)
         # reinos achatados: imagens 2D no chão + construções esmagadas + escombros
         self.kingdoms = []
         for k in KINGDOMS:
@@ -419,25 +466,27 @@ class Fase9(Phase):
             origin = (x - w / 2, 0.06, z - h / 2)
             self.kingdoms.append({'name': k['name'], 'tex': tex, 'o': origin, 'w': w, 'h': h, 'c': (x, z),
                                   'folk': k['folk']})
-        flat('house', -40, -17, 4.0, ry=40)                  # Vila de Planícia
-        flat('house', -14, -18, 4.0, ry=-25, sy=0.06)
-        flat('castle', 28, 72, 6.5, ry=10, sy=0.08)          # Castelo de Planícia
-        flat('watchtower', -4, 72, 4.0, ry=80, sy=0.06)
-        flat('house', 42, -11, 4.0, ry=-60)                  # Fazenda Plana
-        flat('mill', 20, -33, 5.0, ry=15, sy=0.05)
-        flat('house', -80, 50, 4.0, ry=30)                   # Burgo de Pixelburgo
-        flat('house', -64, 52, 4.0, ry=-10, sy=0.06)
-        flat('watchtower', -47, 24, 4.5, ry=50, sy=0.05)
-        flat('oak', 54, 60, 8.0, ry=40, sy=0.04)             # Bosque dos Cogumelos: até as árvores
-        flat('pine', 70, 59, 9.0, ry=10, sy=0.04)
-        flat('oak_autumn', 82, 46, 8.0, ry=200, sy=0.04)
-        flat('watchtower', -72, 123, 4.5, ry=10, sy=0.05)    # Cripta de Retângula
-        flat('house', -40, 122, 4.0, ry=70)
-        flat('house', 70, 114, 4.0, ry=-30)                  # Forja de Vetória
-        flat('house', 42, 115, 4.0, ry=45, sy=0.06)
-        for x, z, sc, ry in [(-36, -19, 2.5, 70), (22, 46, 2.8, 10), (39, -25, 2.0, 200), (-52, 50, 2.4, 120),
-                             (60, 32, 2.2, 300), (-44, 96, 2.6, 30), (48, 92, 2.4, 160)]:
-            add('rocks', x, z, sc, ry=ry)
+        # escombros de cada reino: deslocamentos a partir do centro do reino (ficam colados ao desenho)
+        kc = [k['c'] for k in KINGDOMS]
+        flat('house', *rel(kc[0], -13, -13), 4.0, ry=40)                 # Vila de Planícia
+        flat('house_b', *rel(kc[0], 13, -14), 4.0, ry=-25, sy=0.06)
+        flat('castle', *rel(kc[1], 16, 14), 6.5, ry=10, sy=0.08)         # Castelo de Planícia
+        flat('watchtower', *rel(kc[1], -16, 14), 4.0, ry=80, sy=0.06)
+        flat('house', *rel(kc[2], 12, 9), 4.0, ry=-60)                   # Fazenda Plana
+        flat('mill', *rel(kc[2], -10, -13), 5.0, ry=15, sy=0.05)
+        flat('house', *rel(kc[3], -16, 14), 4.0, ry=30)                  # Burgo de Pixelburgo
+        flat('house_b', *rel(kc[3], 0, 16), 4.0, ry=-10, sy=0.06)
+        flat('watchtower', *rel(kc[3], 17, -12), 4.5, ry=50, sy=0.05)
+        flat('oak', *rel(kc[4], -12, 16), 8.0, ry=40, sy=0.04)           # Bosque dos Cogumelos: até as árvores
+        flat('pine', *rel(kc[4], 4, 15), 9.0, ry=10, sy=0.04)
+        flat('oak_autumn', *rel(kc[4], 16, 2), 8.0, ry=200, sy=0.04)
+        flat('watchtower', *rel(kc[5], -16, 15), 4.5, ry=10, sy=0.05)    # Cripta de Retângula
+        flat('house', *rel(kc[5], 16, 14), 4.0, ry=70)
+        flat('house', *rel(kc[6], 14, 10), 4.0, ry=-30)                  # Forja de Vetória
+        flat('house_b', *rel(kc[6], -14, 11), 4.0, ry=45, sy=0.06)
+        for c, (dx, dz, sc, ry) in zip(kc, [(-9, -15, 2.5, 70), (10, -12, 2.8, 10), (9, -5, 2.0, 200), (12, 14, 2.4, 120),
+                                            (-6, -12, 2.2, 300), (12, -12, 2.6, 30), (-8, -12, 2.4, 160)]):
+            add('rocks', *rel(c, dx, dz), sc, ry=ry)
         # altares dos cristais: círculo de pedras, uma torre esmagada e árvores amaldiçoadas
         for ax, az in ALTARS:
             for k in range(6):
@@ -449,7 +498,8 @@ class Fase9(Phase):
         # montanhas no horizonte
         for i in range(10):
             a = 2 * math.pi * (i + 0.3) / 10
-            add('mountain', 176 * math.cos(a), 44 + 176 * math.sin(a), rnd.uniform(44, 60), ry=rnd.uniform(0, 360))
+            add('mountain', 176 * K * math.cos(a), 44 * K + 176 * K * math.sin(a), rnd.uniform(44, 60) * K,
+                ry=rnd.uniform(0, 360))
         self.build_chunks()
         self.build_grass(rnd)
         if self.gpu:
@@ -468,11 +518,17 @@ class Fase9(Phase):
         self.clouds = []
         for i in range(9):
             a = 2 * math.pi * i / 9 + rnd.uniform(-0.2, 0.2)
-            self.clouds.append((np.array([200 * math.cos(a), rnd.uniform(55, 85), 12 + 200 * math.sin(a)]),
-                                rnd.uniform(35, 60), rnd.randint(0, 10 ** 6)))
-        self._cloud_cache = {}
+            self.clouds.append((np.array([200 * K * math.cos(a), rnd.uniform(55, 85) * K, 12 + 200 * K * math.sin(a)]),
+                                rnd.uniform(35, 60) * K, rnd.randint(0, 10 ** 6)))
         # personagens 3D
         self.wiz = self.recolor_wizard(L('volumar'))
+        # Volumar ANIMADO (Quaternius, RPG Characters - Wizard): esqueleto convertido por tools/bake_gltf.py
+        self.wiz_anim = MDL.load_anim('volumar_anim')
+        self.wiz_lv = 'hi' if (self.hq and self.gpu) else 'lo'
+        wrest = self.wiz_anim.pose('hi', 'Idle', 0)[0]
+        self.wiz_head = int(np.argmax(wrest[:, 1]))                 # topo da cabeça: onde vai o chapéu
+        self.wiz_spirit_cols = {lv: [(int(c[0] * 0.3 + 150), int(c[1] * 0.3 + 200), int(c[2] * 0.2 + 225))
+                                     for c in self.wiz_anim.levels[lv][2]] for lv in ('hi', 'lo')}
         self.vorax = MDL.load_anim('vorax_anim')
         self.vorax_lv = 'hi' if self.hq else 'lo'
         rest = self.vorax.pose('hi', 'Flying', 0)[0]
@@ -482,11 +538,38 @@ class Fase9(Phase):
         zmax = float(rest[:, 2].max())
         chest = np.nonzero((np.abs(rest[:, 0]) < 0.03) & (rest[:, 2] > 0.05 * zmax) & (rest[:, 2] < 0.4 * zmax))[0]
         self.vorax_heart = int(chest[np.argmin(rest[chest, 1])]) if len(chest) else self.vorax_snout
+        # no ar o modelo é apoiado em y = 0 pela pose de voo; em terra (Idle) as patas descem abaixo disso.
+        # Guardamos, por grupo, o centro e o ponto mais baixo da pose inicial: d['p'] é sempre o CENTRO do corpo
+        idle = self.vorax.pose('hi', 'Idle', 0)[0]
+        self.vorax_cy = {'air': self.vorax_mid, 'ground': float(idle[:, 1].max() + idle[:, 1].min()) / 2}
+        self.vorax_low = {'air': 0.0, 'ground': float(idle[:, 1].min())}
+        self.vorax_lift = DRAGON_SCALE * (self.vorax_cy['ground'] - self.vorax_low['ground'])   # centro acima do chão
+        self.vorax_reach = DRAGON_SCALE * float(idle[:, 2].max())                              # do centro ao focinho
+        n = 14                                                       # disco (chão queimado, alerta de meteoro)
+        self.disc = (np.array([[0, 0, 0]] + [[math.cos(2 * math.pi * i / n), 0, math.sin(2 * math.pi * i / n)]
+                                             for i in range(n)], float),
+                     [(0, (i + 1) % n + 1, i + 1) for i in range(n)])
         self._flash_cols = {}
-        self.hat = cg.cone(0.42, 0.9, 10)
-        self.brim = cg.cylinder(0.68, 0.06, 12)
+        self.hat = L('hat')                    # chapéu de mago (Poly by Google, CC-BY 3.0)
         self.blades = L('mill_blades')
-        self.octa = cg.octahedron(0.8)
+        # eixo das pás: na altura de 0.95 (unidades do moinho), logo à frente do ponto mais avançado do
+        # moinho (o beiral do telhado) - calculado do próprio modelo baixado
+        mv = L('mill').verts
+        self.mill_hub = (0.95 * 6.0, (float(mv[:, 2].min()) - 0.05) * 6.0)
+        self.crystal_m = L('crystal')          # Crystal (iPoly3D, CC0): prismas, já tingidos de ciano
+        cm = self.crystal_m
+        shade = np.array([sum(c) / 3 for c in cm.cols], dtype=float)
+        shade = shade / shade.max()
+        # cristal flutuante sem iluminação (parece emitir luz): cada face recebe um tom pela sua normal em
+        # relação a uma luz fixa NO MODELO - como ela gira junto com o cristal, as facetas cintilam ao girar
+        P = cm.verts[np.array([f[:3] for f in cm.faces])]
+        fn = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+        fn /= np.linalg.norm(fn, axis=1, keepdims=True) + 1e-12
+        kf = 0.55 + 0.6 * np.clip(fn @ cg.normalize((0.5, 0.45, 0.75)), 0, 1)
+        self.crystal_glow = [tuple(int(min(255, v * k)) for v in (120, 228, 255)) for k in kf]
+        self.crystal_cols = {k: [tuple(int(min(255, v * (0.45 + 0.75 * s_))) for v in col) for s_ in shade]
+                             for k, col in ALTAR_COL.items()}
+        self.cloud_m = L('cloud')              # Cloud (Quaternius, CC0)
         self.shadow_box = cg.box(8, 0.02, 5)
         self.fireworks = [PX.Emitter((0, 0, 0), rate=0, max_n=220, life=(1.0, 1.8), speed=(5.0, 9.0), direction=None,
                                      gravity=(0, -3.0, 0), drag=0.6, colors=c, size=(0.32, 0.08), seed=90 + i)
@@ -503,7 +586,103 @@ class Fase9(Phase):
                                spread=0.9, gravity=(0, -2.5, 0), drag=0.8, colors=PX.DUST, size=(0.5, 1.1), seed=3),
             'magic': PX.Emitter((0, 0, 0), rate=0, max_n=300, life=(0.8, 1.8), speed=(1.0, 5.0), direction=(0, 1, 0),
                                 spread=0.8, gravity=(0, 1.2, 0), drag=0.6, colors=PX.MAGIC, size=(0.2, 0.04), seed=4),
+            # sopro de fogo de Vorax: jato estreito e rápido, que perde velocidade pelo arrasto e sobe (gás quente)
+            'breath': PX.Emitter((0, 0, 0), rate=0, max_n=1100, life=(0.45, 0.8), speed=(26.0, 34.0), direction=None,
+                                 spread=0.07, gravity=(0, 3.0, 0), drag=0.9, colors=PX.FIRE, size=(0.55, 0.15), seed=5),
         }
+        self.pfx['breath'].glow = True
+        # magias de Volumar: três paletas (violeta, dourado e azul), brilho aditivo
+        gold = ((0.0, (255, 255, 235)), (0.4, (255, 215, 110)), (1.0, (170, 110, 30)))
+        blue = ((0.0, (245, 255, 255)), (0.4, (140, 215, 255)), (1.0, (40, 90, 200)))
+        for name, cols, seed in (('arc_violet', PX.MAGIC, 6), ('arc_gold', gold, 7), ('arc_blue', blue, 8)):
+            self.pfx[name] = PX.Emitter((0, 0, 0), rate=0, max_n=900, life=(0.4, 0.9), speed=(1.0, 5.0), direction=None,
+                                        spread=0.3, gravity=(0, 0.5, 0), drag=0.6, colors=cols, size=(0.35, 0.06),
+                                        seed=seed)
+            self.pfx[name].glow = True
+
+    # ================================================================ LAGOS
+    @staticmethod
+    def lake_edge(a):
+        """Contorno irregular do lago: raio relativo no ângulo a."""
+        return 1 + 0.08 * math.sin(3 * a) + 0.05 * math.cos(5 * a) + 0.025 * math.sin(9 * a + 1.0)
+
+    def build_lake(self, cx, cz, ax, az, rings=6, N=44):
+        """Malha polar da água: anel j (0 = centro) e setor i. O centro é um leque de triângulos e os
+        demais anéis são quadriláteros. Guarda, por face, o centro (para o Fresnel e o brilho) e a
+        posição relativa u = 0 (fundo, no meio) .. 1 (margem). Em volta, duas faixas: areia molhada e seca."""
+        ang = [2 * math.pi * i / N for i in range(N)]
+        verts = [(cx, 0.03, cz)]
+        for j in range(1, rings + 1):
+            t = j / rings
+            for a in ang:
+                k = self.lake_edge(a) * t
+                verts.append((cx + ax * k * math.cos(a), 0.03, cz + az * k * math.sin(a)))
+        idx = lambda j, i: 1 + (j - 1) * N + i % N
+        faces, us = [], []
+        for i in range(N):
+            faces.append((0, idx(1, i + 1), idx(1, i)))
+            us.append(0.5 / rings)
+        for j in range(1, rings):
+            for i in range(N):
+                faces.append((idx(j, i), idx(j, i + 1), idx(j + 1, i + 1), idx(j + 1, i)))
+                us.append((j + 0.5) / rings)
+        V = np.array(verts, dtype=float)
+        cen = np.array([V[list(f)].mean(axis=0) for f in faces])
+        ring = lambda extra, y: np.array([(cx + (ax + extra) * self.lake_edge(a) * math.cos(a), y,
+                                          cz + (az + extra) * self.lake_edge(a) * math.sin(a)) for a in ang])
+        wet, dry = ring(0.55, 0.022), ring(1.7, 0.015)
+        edge = V[1 + (rings - 1) * N:]
+        band = lambda inner, outer, y: (np.vstack([inner * (1, 0, 1) + (0, y, 0), outer]),
+                                        [(i, (i + 1) % N, N + (i + 1) % N, N + i) for i in range(N)])
+        # para a GPU: triângulos e u por vértice (a água é sombreada por pixel, ver render_gpu.WATER_FS)
+        tris = np.array([t for f in faces for t in ([f] if len(f) == 3 else [(f[0], f[1], f[2]), (f[0], f[2], f[3])])])
+        vu = np.concatenate([[0.0], np.repeat(np.arange(1, rings + 1) / rings, N)])
+        return {'tris': tris, 'vu': vu, 'v': V, 'f': faces, 'cen': cen, 'u': np.array(us), 'ang': np.arctan2(cen[:, 2] - cz, cen[:, 0] - cx),
+                'wet': band(edge, wet, 0.024), 'dry': band(wet, dry, 0.016), 'c': (cx, cz), 'r': max(ax, az) + 2}
+
+    def draw_lakes(self, r, eye):
+        t = self.t
+        dim = self.dim
+        sky = np.array(getattr(self, 'sky_top', (62, 112, 196)), dtype=float)
+        horizon = np.array(r.fog_color, dtype=float)
+        deep = np.array((22, 70, 132), dtype=float)          # (o renderizador já acinzenta tudo sem sol)
+        shallow = np.array((58, 168, 178), dtype=float)
+        L = np.asarray(r.light, dtype=float)
+        for lk in self.lakes:
+            cx, cz = lk['c']
+            if math.hypot(cx - eye[0], cz - eye[2]) - lk['r'] > r.fog_end + 10 or                     not r.visible((cx, 0.0, cz), lk['r']):
+                continue
+            r.mesh(lk['dry'][0], lk['dry'][1], None, (214, 196, 148), layer=0.3, light=False, cull=False)
+            r.mesh(lk['wet'][0], lk['wet'][1], None, (164, 142, 104), layer=0.32, light=False, cull=False)
+            if getattr(r, 'gpu', False):
+                r.water(lk['v'], lk['tris'], lk['vu'], t, sky, deep, shallow)
+                continue
+            P, u = lk['cen'], lk['u']
+            # profundidade: fundo azul no meio, turquesa raso perto da margem
+            base = deep + (shallow - deep) * (u ** 1.6)[:, None]
+            # normal das ondas: soma de senoides em x e z (só a normal muda; a malha continua plana)
+            x, z = P[:, 0], P[:, 2]
+            nx = 0.07 * np.sin(0.9 * x + 1.7 * t) + 0.05 * np.sin(1.6 * z - 2.3 * t + 0.4 * x)
+            nz = 0.07 * np.cos(0.8 * z + 1.3 * t) + 0.05 * np.sin(1.4 * x + 2.1 * t - 0.3 * z)
+            n = np.stack([-nx, np.ones_like(nx), -nz], axis=1)
+            n /= np.linalg.norm(n, axis=1, keepdims=True)
+            vd = eye[None, :] - P
+            vd /= np.linalg.norm(vd, axis=1, keepdims=True)
+            # Fresnel (Schlick): de pé olhando para baixo vê-se o fundo; rasante, o lago espelha o céu
+            ndv = np.clip((n * vd).sum(axis=1), 0, 1)
+            fres = (0.04 + 0.96 * (1 - ndv) ** 5)[:, None]
+            refl = horizon + (sky - horizon) * np.clip(1 - ndv, 0, 1)[:, None] * 0.6
+            col = base * (1 - fres) + refl * fres
+            # brilho do Sol (Blinn-Phong): só faces cujas ondas refletem o Sol na direção do olho
+            hv = vd + L[None, :]
+            hv /= np.linalg.norm(hv, axis=1, keepdims=True)
+            spec = np.clip((n * hv).sum(axis=1), 0, 1) ** 220 * 2.2 * (1 - dim)
+            col += spec[:, None] * np.array((255, 248, 225))
+            # espuma: a faixa da margem pulsa devagar
+            foam = np.clip((u - 0.84) / 0.16, 0, 1) * (0.35 + 0.25 * np.sin(1.4 * t + 3 * lk['ang']))
+            col = col * (1 - foam[:, None]) + np.array((236, 244, 246)) * foam[:, None]
+            r.mesh(lk['v'], lk['f'], None, (60, 120, 190), layer=0.4, light=False, cull=False,
+                   colors=np.clip(col, 0, 255).astype(np.int32))
 
     def build_decor(self):
         """Chafarizes e braseiros com partículas. O chafariz é uma SUPERFÍCIE DE REVOLUÇÃO (um perfil
@@ -522,49 +701,34 @@ class Fase9(Phase):
         bowl = [(0, 0), (0.32, 0), (0.12, 0.85), (0.5, 1.05), (0.72, 1.42), (0.62, 1.45), (0.42, 1.18), (0, 1.15)]
         self.brazier_mesh = self.revolve(bowl, 10)
         self.decor = []
-        for i, (x, z) in enumerate([(0.0, 9.0), (16.0, 84.0)]):
+        for i, (x, z) in enumerate([at(0.0, 9.0), HAMLET]):
             em = [PX.fountain((x, 2.1, z), seed=10 + i, basin=0.62)]
             self.decor.append({'kind': 'fountain', 'x': x, 'z': z, 'em': em, 'splash': em[0]})
             self.colliders.append((x, z, 2.9))
-        # santuários dos altares (modelos baixados), obelisco do relógio de sol e a marca dourada
-        self.build_shrines()
+        # peças dos altares (usadas no Limbo), obelisco do relógio de sol e a marca dourada
+        self.load_altar_parts()
         self.load_circles()
-        self.circle_fx = {}
-        for i, (k, (x, z)) in enumerate(ALTAR_POS.items()):
-            c = ALTAR_COL[k]
-            self.circle_fx[k] = PX.Emitter((x, SHRINE_H + 0.15, z), rate=8, max_n=90, life=(1.0, 2.2), speed=(0.4, 1.3),
-                                           direction=(0, 1, 0), spread=0.35, gravity=(0, 0.6, 0), drag=0.4, jitter=0.5,
-                                           box=(CIRCLE_R * 1.6, 0.05, CIRCLE_R * 1.6),
-                                           colors=((0, (255, 255, 255)), (0.35, c), (1, tuple(v // 3 for v in c))),
-                                           size=(0.07, 0.02), seed=120 + i)
-            self.circle_fx[k].glow = True
         ox, oz, oh = OBELISK
         self.obelisk_pos = np.array([ox, 0.0, oz])
         self.obelisk_h = oh
         self.obelisk_top = np.array([ox, oh, oz])
-        base_v, base_f = cg.box(1.6, 0.6, 1.6)
-        shaft_v, shaft_f = cg.box(0.8, oh - 1.4, 0.8)
-        tip_v = np.array([(-0.4, 0, -0.4), (0.4, 0, -0.4), (0.4, 0, 0.4), (-0.4, 0, 0.4), (0, 1.0, 0)], dtype=float)
-        tip_f = [(0, 4, 1), (1, 4, 2), (2, 4, 3), (3, 4, 0), (0, 1, 2, 3)]
-        parts = [(base_v + (0, 0.3, 0), base_f), (shaft_v + (0, 0.6 + (oh - 1.4) / 2, 0), shaft_f),
-                 (tip_v + (0, oh - 0.8 + 0.0, 0), tip_f)]
-        vs, fs, off = [], [], 0
-        for v, f in parts:
-            vs.append(v)
-            fs.extend(tuple(i + off for i in face) for face in f)
-            off += len(v)
-        self.obelisk_mesh = (np.vstack(vs), fs)
+        om = MDL.load('obelisk')               # gnômon: Column Thin (Kenney, CC0), com altura 1 -> oh metros
+        self.obelisk_mesh = (om.verts * oh, om.faces)
+        self.obelisk_cols = om.cols
         self.obelisk_top = np.array([ox, oh + 0.2, oz])
         self.colliders.append((ox, oz, 1.2))
         Ls = RT.RitualLuz.SUN_T
         el, az = math.radians(Ls[1]), math.radians(Ls[0])
         Lt = np.array([math.cos(el) * math.sin(az), math.sin(el), math.cos(el) * math.cos(az)])
         self.marker = cg.planar_shadow(self.obelisk_top[None, :], Lt)[0]
-        self.keep_clear = ([(self.marker[0], self.marker[2], 3.0), (0.0, 6.0, 10.0)] +
-                           [(x, z, 12.5) for x, z in ALTAR_POS.values()] + [(OBELISK[0], OBELISK[1], 3.5)])
+        self.keep_clear = ([(self.marker[0], self.marker[2], 3.0), (PLAZA[0], PLAZA[1], 10.0)] +
+                           [(OBELISK[0], OBELISK[1], 3.5)] +
+                           [(NOZZLE[0], NOZZLE[1], 2.5)])
         self.ring_mesh = cg.revolution([(0.9, 0), (1.2, 0), (1.2, 0.02), (0.9, 0.02)], 16)
         self.nozzle_mesh = cg.cylinder(0.35, 0.7, 8)
-        for i, (x, z) in enumerate([(-4.6, 19.0), (4.6, 19.0), (-17.5, 17.5), (-3.4, -20.0), (20.0, 87.0)]):
+        braziers = [rel((CASTLE[0], CASTLE[2]), -5.6, -20.6), rel((CASTLE[0], CASTLE[2]), 5.6, -20.6),  # ponte
+                    at(-17.5, 17.5), at(-3.4, -20.0), rel(HAMLET, 4.0, 3.0)]
+        for i, (x, z) in enumerate(braziers):
             em = [PX.fire((x, 1.42, z), 1.0, seed=20 + i), PX.smoke((x, 2.2, z), 1.0, seed=40 + i)]
             self.decor.append({'kind': 'brazier', 'x': x, 'z': z, 'em': em})
             self.colliders.append((x, z, 0.8))
@@ -582,146 +746,23 @@ class Fase9(Phase):
         return v, f
 
     # ================================================================ SANTUÁRIOS
-    def build_shrines(self):
-        """Cada altar fica num santuário montado com MODELOS BAIXADOS:
+    def load_altar_parts(self):
+        """Peças dos altares, MODELOS BAIXADOS, usadas pelos cinco altares do Limbo (fase9_limbo.py):
         - base: segue o "Magic Summoning Circle" (City Building Game Art, OpenGameArt, CC0), convertido do FBX
-          por tools/bake_fbx.py - plataforma redonda em degraus com três círculos menores e esferas de luz. A
-          malha é refeita aqui como superfície de revolução (dais_mesh), fechada, com os mesmos degraus;
-        - muro com ameias do Castle Kit (Kenney, CC0, recolorido para pedra cinza), pilares, altar de pedra e
-          velas do Graveyard Kit (Kenney, CC0) e estátuas de Anúbis (Zach Miller, Poly Pizza, CC-BY 3.0).
-        As peças do Kenney chegam com altura 1 e são encaixadas por escala NÃO UNIFORME:
-            M_peça = M_santuário · T(x, y, z) · Ry(ry) · S(w/ext_x, h/ext_y, d/ext_z)
-        com M_santuário = T(centro) · Ry(yaw) e a frente (+z local) voltada para a praça.
-        As runas das paredes são letras do alfabeto rúnico Futhark antigo."""
-        H = SHRINE_H
+          por tools/bake_fbx.py - plataforma redonda em degraus com três círculos menores. A malha é refeita
+          aqui como superfície de revolução (dais_mesh), fechada, com os mesmos degraus;
+        - muro do Castle Kit, pilares, altar de pedra e velas do Graveyard Kit (Kenney, CC0) e estátuas de
+          Anúbis (Zach Miller, Poly Pizza, CC-BY 3.0)."""
         self.sp = {n: MDL.load('sant_' + n) for n in ('circulo', 'muro', 'pilar', 'altar', 'velas', 'estatua')}
         d = np.load(os.path.join(ASSETS, 'models', 'sant_circulo.npz'))
         self.dais_sats = [tuple(float(x) for x in row) for row in d['sats']]   # (x, z, raio, altura) locais
-        orbs_local = d['orbs']
         # o FBX convertido tinha frestas entre os degraus (a grama aparecia por elas): a base é refeita
         # aqui como superfície de revolução, com o mesmo perfil e os mesmos círculos menores
         self.sp['circulo'] = dais_mesh(self.dais_sats, Counter(self.sp['circulo'].cols).most_common(1)[0][0])
-        self.dais_prof = dais_profile()                      # perfil dos degraus: altura por faixa de raio
         self.dais_main = DAIS_STEPS[0][0]
         # velas: o modelo chega com cor de barro (pareciam sacos); cera clara e chama no pavio
         self.sp['velas'] = self.recolor(self.sp['velas'], lambda c: (255, 176, 70) if c[0] - c[2] > 100 else
                                         (min(255, int(c[0] * 1.06)), c[0], int(c[0] * 0.86)))
-
-        def fit(name, w, h, dd, x, y, z, ry=0.0):
-            m = self.sp[name]
-            ext = m.verts.max(axis=0) - m.verts.min(axis=0)
-            return cg.T3(x, y, z) @ cg.Ry(ry) @ cg.S3(w / ext[0], h / ext[1], dd / ext[2])
-
-        WZ = -7.3                                           # muro do fundo (atrás do degrau maior)
-        seg = 11.0 / 3
-        local = [('circulo', np.eye(4))]
-        local += [('muro', fit('muro', seg, 5.2, 0.9, -seg + seg * j, 0, WZ)) for j in range(3)]
-        for sgn in (-1, 1):
-            local.append(('pilar', fit('pilar', 0.9, 4.0, 0.9, sgn * 6.4, 0, -6.2)))
-            local.append(('velas', fit('velas', 0.75, 0.55, 0.75, sgn * 1.7, H, -0.7)))
-        local.append(('altar', fit('altar', 2.0, 0.95, 1.25, 0, H, 0)))
-        eyes_local = np.array([(-0.0275, 0.861, 0.06), (0.0275, 0.861, 0.06)])   # as duas faces verdes do Anúbis
-        FUTHARK = [
-            [[(-.15, -.5), (-.15, .5)], [(-.15, .15), (.25, .45)], [(-.15, -.1), (.25, .2)]],          # fehu
-            [[(-.2, -.5), (-.2, .5), (.2, .2), (.2, -.5)]],                                           # uruz
-            [[(-.1, -.5), (-.1, .5)], [(-.1, .3), (.2, 0), (-.1, -.3)]],                              # thurisaz
-            [[(-.15, -.5), (-.15, .5), (.2, .25), (-.15, 0), (.2, -.5)]],                             # raido
-            [[(.15, .35), (-.15, 0), (.15, -.35)]],                                                   # kaunan
-            [[(-.25, .45), (.25, -.45)], [(-.25, -.45), (.25, .45)]],                                 # gebo
-            [[(-.2, -.5), (-.2, .5)], [(.2, -.5), (.2, .5)], [(-.2, .15), (.2, -.15)]],               # hagalaz
-            [[(0, -.5), (0, .5)], [(-.2, .15), (.2, -.15)]],                                          # naudiz
-            [[(0, -.5), (0, .5)], [(0, .5), (.22, .3)], [(0, -.5), (-.22, -.3)]],                     # eihwaz
-            [[(0, -.5), (0, .5)], [(0, .15), (-.25, .45)], [(0, .15), (.25, .45)]],                   # algiz
-            [[(-.15, .45), (.15, .2), (-.15, -.2), (.15, -.45)]],                                     # sowilo
-            [[(0, -.5), (0, .5)], [(-.25, .25), (0, .5), (.25, .25)]],                                # tiwaz
-            [[(-.15, -.5), (-.15, .5), (.15, .25), (-.15, 0), (.15, -.25), (-.15, -.5)]],             # berkanan
-            [[(-.2, -.5), (-.2, .5), (0, .2), (.2, .5), (.2, -.5)]],                                  # ehwaz
-            [[(-.2, -.5), (-.2, .5), (.2, -.1)], [(.2, -.5), (.2, .5), (-.2, -.1)]],                  # mannaz
-            [[(-.1, -.5), (-.1, .5), (.2, .25)]],                                                     # laguz
-            [[(0, .45), (.25, 0), (0, -.45), (-.25, 0), (0, .45)]],                                   # ingwaz
-            [[(-.25, -.45), (-.25, .45), (.25, -.45), (.25, .45), (-.25, -.45)]],                     # dagaz
-            [[(-.25, -.5), (.2, .1), (0, .4), (-.2, .1), (.25, -.5)]],                                # othala
-        ]
-        self.shrines = {}
-        for i, (k, (x, z)) in enumerate(ALTAR_POS.items()):
-            yaw = math.degrees(math.atan2(PLAZA[0] - x, PLAZA[1] - z))      # a frente olha para a praça
-            M = cg.T3(x, 0, z) @ cg.Ry(yaw)
-            fx, fz = math.sin(math.radians(yaw)), math.cos(math.radians(yaw))
-
-            def W(p):
-                p = np.asarray(p, dtype=float)
-                return p @ M[:3, :3].T + M[:3, 3]
-            parts = [(self.sp[n], M @ Ml) for n, Ml in local]
-            sx, sz, sr, sh = self.dais_sats[1]                               # círculo menor da direita
-            statues = []
-            for lx, ly, lz, h in [(sx, sh, sz, 3.8), (-sx, sh, sz, 3.8),     # nos dois círculos laterais
-                                  (-3.0, 0, WZ + 0.7, 4.4), (3.0, 0, WZ + 0.7, 4.4)]:   # guardiões junto ao muro
-                statues.append(M @ cg.T3(lx, ly, lz) @ cg.S3(h, h, h))
-            eyes = np.vstack([eyes_local @ Ms[:3, :3].T + Ms[:3, 3] for Ms in statues])
-            # runas: (centro local, eixo u, eixo v, normal, centro da face da parede - para ordenar no pintor;
-            # None = muro, cuja face foi subdividida: cada traço é ancorado no pedaço que fica atrás dele)
-            spots = [((x0, y0, WZ + 0.36), (1, 0, 0), (0, 1, 0), (0, 0, 1), None)
-                     for y0 in (2.3, 3.5) for x0 in np.linspace(-4.6, 4.6, 8)]
-            for sgn in (-1, 1):
-                spots += [((sgn * 6.4, y0, -6.2 + 0.47), (1, 0, 0), (0, 1, 0), (0, 0, 1), (sgn * 6.4, 2.0, -6.2 + 0.45))
-                          for y0 in (1.2, 2.1, 3.0)]
-            rr = random.Random(77 + i)
-            walls = []
-            for c, u, v, nrm, fc in spots:
-                c, u, v = np.array(c), np.array(u, float) * 0.36, np.array(v, float) * 0.55
-                glyph = rr.choice(FUTHARK)
-                segs = [(c + u * a[0] + v * a[1], c + u * b[0] + v * b[1])
-                        for stroke in glyph for a, b in zip(stroke, stroke[1:])]
-                walls.append({'p': W(c), 'n': W(np.array(nrm, float)) - M[:3, 3], 'fc': None if fc is None else W(fc),
-                              'segs': [(W(a), W(b)) for a, b in segs]})
-            col = ALTAR_COL[k]
-            flames = []
-            for sgn in (-1, 1):
-                em = PX.fire(W((sgn * 6.4, 4.1, -6.2)), 0.7, seed=150 + 2 * i + (sgn > 0), max_n=60)
-                em.set_colors(((0, (255, 255, 255)), (0.3, col), (1, tuple(v // 4 for v in col))))
-                em.glow = True
-                flames.append(em)
-            # malhas de desenho já no SRU, com as faces grandes subdivididas (pintor mais preciso: sem
-            # isso o muro, visto de lado, era pintado por cima das estátuas encostadas nele)
-            # As peças fixas são fundidas numa malha só (uma chamada ao renderizador); as velas, pequenas,
-            # ficam à parte para deixarem de ser desenhadas de longe.
-            # (a subdivisão do muro é um remendo do pintor: com o Z-buffer da GPU não é feita)
-            pieces = [self.shrine_mesh(m, Mw, max_edge=None if self.gpu else SHRINE_MAX_EDGE.get(n))
-                      for (m, Mw), (n, _) in zip(parts, local) if n != 'velas']
-            pieces += [self.shrine_mesh(self.sp['estatua'], Ms) for Ms in statues]
-            draw = [(MDL.merge(pieces), None)]
-            # âncora de cada traço das runas do muro: o centro do pedaço de muro (face subdividida) mais
-            # próximo, entre os voltados para a frente. O traço é ordenado logo à frente desse pedaço - com
-            # o centro do muro inteiro, os pedaços mais próximos que ele cobriam as runas
-            tiles = []
-            for (v, fs, cs), (n, _) in zip(pieces, [(n, 0) for n, _ in local if n != 'velas']):
-                if n != 'muro':
-                    continue
-                for f in fs:
-                    P = v[list(f)]
-                    nr = np.cross(P[1] - P[0], P[2] - P[0])
-                    tiles.append((P.mean(axis=0), nr / (np.linalg.norm(nr) + 1e-12)))
-            for w in walls:
-                if w['fc'] is None:
-                    cand = np.array([c for c, nr in tiles if nr @ w['n'] > 0.7])
-                    w['anchor'] = np.array([cand[np.argmin(((cand - (a + b) / 2) ** 2).sum(axis=1))]
-                                            for a, b in w['segs']])
-                else:
-                    w['anchor'] = np.tile(w['fc'], (len(w['segs']), 1))
-            draw += [(self.shrine_mesh(m, Mw), 32.0) for (m, Mw), (n, _) in zip(parts, local) if n == 'velas']
-            self.shrines[k] = {'x': x, 'z': z, 'yaw': yaw, 'fx': fx, 'fz': fz, 'M': M, 'parts': parts, 'draw': draw,
-                               'statues': statues, 'eyes': eyes, 'runes': walls, 'flames': flames,
-                               'orbs': np.array([W(p) for p in orbs_local]),
-                               'sats': [(W((a, 0, b)), rad, hh) for a, b, rad, hh in self.dais_sats],
-                               'entry': (x + fx * (SHRINE_EXT + 2.0), z + fz * (SHRINE_EXT + 2.0))}
-            # colisores: muro, pilares, estátuas e altar (os degraus em si são barrados pela altura)
-            for t in np.linspace(-5.2, 5.2, 11):
-                self.colliders.append((*W((t, 0, WZ))[[0, 2]], 0.55))
-            for sgn in (-1, 1):
-                self.colliders.append((*W((sgn * 6.4, 0, -6.2))[[0, 2]], 0.6))
-            for Ms in statues:
-                self.colliders.append((Ms[0, 3], Ms[2, 3], 0.75))
-            self.colliders.append((x, z, 1.2))                               # o altar
 
     @staticmethod
     def recolor(m, fn):
@@ -740,66 +781,12 @@ class Fase9(Phase):
         return mesh
 
     def ground_y(self, x, z):
-        """Altura do chão em (x, z): 0 no campo e, nos santuários, a altura dos degraus do círculo de
-        invocação - tirada do PERFIL do próprio modelo (altura por faixa de raio) - ou a dos círculos
-        menores. O ponto vai para as coordenadas locais do santuário (lz = d·frente, lx = d·direita),
-        a transformação inversa da que posicionou o modelo."""
-        pr, ph = self.dais_prof
-        for s in self.shrines.values():
-            dx, dz = x - s['x'], z - s['z']
-            if abs(dx) > SHRINE_EXT or abs(dz) > SHRINE_EXT:
-                continue
-            lz = dx * s['fx'] + dz * s['fz']
-            lx = dx * s['fz'] - dz * s['fx']
-            r = math.hypot(lx, lz)
-            h = 0.0
-            if r < self.dais_main:
-                h = float(ph[min(len(ph) - 1, int(r / (pr[1] - pr[0])))])
-            for a, b, rad, hh in self.dais_sats:
-                if math.hypot(lx - a, lz - b) < rad:
-                    h = max(h, hh)
-            return h
+        """Altura do chão em (x, z): o campo de Planícia é plano."""
         return 0.0
 
     def blocked(self, p):
         """Colisão + degrau máximo: dá para descer de qualquer altura, mas só se sobe um degrau por vez."""
         return self.collide(p) or self.ground_y(p[0], p[2]) - self.ground_y(self.pos[0], self.pos[2]) > 0.55
-
-    def draw_shrines(self, r, eye):
-        active = self.state in ('restore', 'epilogue')
-        for k, s in self.shrines.items():
-            dist = math.hypot(s['x'] - eye[0], s['z'] - eye[2])
-            if dist > 130:
-                continue
-            if r.visible((s['x'], 2.0, s['z']), SHRINE_EXT + 1.0):    # fora do campo de visão: nem transforma
-                for (v, fs, cs), skip in s['draw']:
-                    if skip is None or dist <= skip:
-                        r.mesh(v, fs, None, (200, 200, 200), colors=cs, static=True)
-            done = k in self.restored
-            c = np.array(ALTAR_COL[k], dtype=float)
-            if dist < 48:
-                if not active:
-                    col = (40, 38, 38)                                     # runas apagadas: só entalhe
-                else:
-                    pul = 0.45 if done else 0.7 + 0.3 * math.sin(self.t * 3.1 + s['x'])
-                    col = tuple(int(v) for v in np.minimum(255, c * pul + 30))
-                for w in s['runes']:
-                    if np.dot(eye - w['p'], w['n']) <= 0.05:              # só a face voltada para o olho
-                        continue
-                    deps = -(w['anchor'] @ r.V[2, :3] + r.V[2, 3]) - 0.03    # logo à frente da parede
-                    for (a, b), dep in zip(w['segs'], deps.tolist()):
-                        r.line(a, b, col, 2, layer=1.0, depth=dep)
-            if active:
-                for em in s['flames']:
-                    em.draw(r)
-                if dist < 70:                                              # esferas de luz do círculo de invocação
-                    k3 = (0.55 if done else 0.85 + 0.15 * math.sin(self.t * 3 + s['x'])) * c + 70
-                    r.particles(s['orbs'], np.tile(np.minimum(255, k3), (len(s['orbs']), 1)),
-                                np.full(len(s['orbs']), 0.11), glow=True)
-                if not done:                                               # olhos acesos enquanto há feitiço
-                    k2 = 0.75 + 0.25 * math.sin(self.t * 5 + s['z'])
-                    cols = np.tile(np.minimum(255, c * k2 + 60), (len(s['eyes']), 1))
-                    r.particles(s['eyes'], cols, np.full(len(s['eyes']), 0.05), glow=True)
 
     def load_circles(self):
         """Círculo mágico: folha de sprites 'teleport circle' (gfroad, OpenGameArt, CC0) - 16 quadros de
@@ -810,6 +797,7 @@ class Fase9(Phase):
         frames = [sheet.subsurface(pygame.Rect((n % 4) * 256, (n // 4) * 256, 256, 256)) for n in (0, 6, 11, 15)]
         alphas = [pygame.surfarray.array_alpha(pygame.transform.smoothscale(f.convert_alpha(), (512, 512)))
                   .astype(np.float32) / 255.0 for f in frames]
+        self.circle_alphas = alphas
         self.circle_tex = {}
         for k, col in ALTAR_COL.items():
             c = np.array(col, dtype=np.float32)
@@ -820,79 +808,40 @@ class Fase9(Phase):
                 rgb = c * (1 - w) + 255.0 * w
                 lv.append(np.dstack([rgb, a * 255.0]).astype(np.uint8))
             self.circle_tex[k] = lv
-        # círculos menores: quadro mais aceso, com alfa zerado onde o ponto cairia sob o degrau central
-        # (u, v da textura -> coordenadas locais do santuário: x = cx + (u - 0.5)·2R, z = cz - (v - 0.5)·2R)
-        n = 256
-        uu = (np.arange(n) + 0.5) / n
-        U_, V_ = np.meshgrid(uu, 1 - uu, indexing='ij')
-        small = pygame.surfarray.array_alpha(pygame.transform.smoothscale(frames[3].convert_alpha(), (n, n)))
-        small = np.clip(small.astype(np.float32) / 255.0 * 1.6, 0, 1)
-        self.sat_tex = {}
-        for k, col in ALTAR_COL.items():
-            c = np.array(col, dtype=np.float32)
-            lst = []
-            for cx, cz, rad, hh in self.dais_sats:
-                px = cx + (U_ - 0.5) * 2 * SAT_R
-                pz = cz - (V_ - 0.5) * 2 * SAT_R
-                a = np.where(np.hypot(px, pz) < self.dais_main + 0.05, 0.0, small)
-                w = np.clip((a - 0.55) * 1.8, 0.0, 1.0)[:, :, None]
-                lst.append(np.dstack([c * (1 - w) + 255.0 * w, a * 255.0]).astype(np.uint8))
-            self.sat_tex[k] = lst
-
-    def draw_magic_circles(self, r, eye):
-        """Os círculos giram devagar (rotação 2D aplicada aos eixos da textura) e pulsam; brilham mais
-        quando o cavaleiro se aproxima. Depois do ritual concluído, ficam calmos (selados)."""
-        for k, (x, z) in ALTAR_POS.items():
-            if math.hypot(x - eye[0], z - eye[2]) > 70:
-                continue
-            done = k in self.restored
-            near = self.altar_near_k(k)
-            ang = math.radians(self.t * (3.0 if done else 14.0) + 40 * list(ALTAR_POS).index(k))
-            ca, sa = math.cos(ang), math.sin(ang)
-            d = 2 * CIRCLE_R
-            U = np.array([ca * d, 0.0, sa * d])                # eixos girados: [cos -sen; sen cos]
-            V = np.array([-sa * d, 0.0, ca * d])
-            o = np.array([x, SHRINE_H + 0.07, z]) - (U + V) / 2
-            light = 0.55 if done else 0.6 + 0.2 * math.sin(self.t * 2.4 + x) + 0.6 * near
-            if self.ritual is not None and self.ritual.key == k:
-                light = 1.4
-            lv = 1 if done else min(3, int(near * 4))         # quadro da folha: as runas acendem ao chegar perto
-            if self.ritual is not None and self.ritual.key == k:
-                lv = 3
-            r.decal(o, U, V, self.circle_tex[k][lv], layer=1.0, light=light, glow=True, depth_bias=0.08)
-            sh = self.shrines[k]
-            if math.hypot(x - eye[0], z - eye[2]) < 45:
-                for j, (c, rad, hh) in enumerate(sh['sats']):
-                    U2 = (sh['M'][:3, 0] * 2 * SAT_R)
-                    V2 = (sh['M'][:3, 2] * -2 * SAT_R)
-                    o2 = np.array([c[0], hh + 0.03, c[2]]) - (U2 + V2) / 2
-                    r.decal(o2, U2, V2, self.sat_tex[k][j], layer=1.0, light=light * 0.8, glow=True, depth_bias=0.9)
-
-    def altar_near_k(self, k):
-        """0..1: quão perto o cavaleiro está do altar k (1 = em cima do círculo, 0 = a 26 m ou mais)."""
-        x, z = ALTAR_POS[k]
-        d = math.hypot(self.pos[0] - x, self.pos[2] - z)
-        return max(0.0, min(1.0, 1 - (d - 4.0) / 22.0))
+        # círculo do SELAMENTO de Vorax: dourado-alaranjado
+        c = np.array((255, 170, 70), dtype=np.float32)
+        lv = []
+        for a in alphas:
+            a = np.clip(a * 1.6, 0.0, 1.0)
+            w = np.clip((a - 0.55) * 1.8, 0.0, 1.0)[:, :, None]
+            lv.append(np.dstack([c * (1 - w) + 255.0 * w, a * 255.0]).astype(np.uint8))
+        self.circle_tex['selo'] = lv
+    def make_circle_tex(self, col):
+        """Os 4 níveis de carga do círculo mágico numa cor qualquer (como os dos altares)."""
+        c = np.array(col, dtype=np.float32)
+        lv = []
+        for a in self.circle_alphas:
+            a = np.clip(a * 1.6, 0.0, 1.0)
+            w = np.clip((a - 0.55) * 1.8, 0.0, 1.0)[:, :, None]
+            lv.append(np.dstack([c * (1 - w) + 255.0 * w, a * 255.0]).astype(np.uint8))
+        return lv
 
     def update_altars(self, dt):
-        """Faíscas subindo das runas e os sussurros dos altares ainda não concluídos (volume pela distância)."""
+        """Sussurros das armas do Limbo: cada altar ainda não despertado chama o Geômetra. O volume sobe
+        com a proximidade (1 = encostado no altar, 0 = a 26 m ou mais) e a trilha abaixa (ducking)."""
         loudest = 0.0
-        for k, em in self.circle_fx.items():
-            near = self.altar_near_k(k)
-            done = k in self.restored
-            em.rate = 4 if done else 6 + 46 * near
-            em.update(dt)
-            for fl in self.shrines[k]['flames']:
-                fl.rate = 22 if done else 40
-                fl.update(dt)
-            if not done:
-                loudest = max(loudest, near)
+        if self.state == 'limbo' and self.limbo is not None and self.end_t is None:
+            for k, g in enumerate(LB.GODS):
+                if g['key'] in self.restored:
+                    continue
+                a = LB.altar_pos(k)
+                d = math.hypot(self.pos[0] - a[0], self.pos[2] - a[2])
+                loudest = max(loudest, min(1.0, max(0.0, 1 - (d - 4.0) / 22.0)))
         vol = loudest ** 1.4
         if self.ritual is not None:
             vol *= 0.35                                     # durante o ritual, os sussurros ficam ao fundo
-        audio.get().loop('whisper_loop', vol > 0.03 and self.end_t is None, vol)
-        # a trilha abaixa conforme os sussurros sobem (ducking): perto do altar sobra só um fundo
-        audio.get().duck(1.0 - 0.8 * loudest ** 0.8 if self.state == 'restore' else 1.0)
+        audio.get().loop('whisper_loop', vol > 0.03, vol)
+        audio.get().duck(1.0 - 0.75 * loudest ** 0.8)
 
     def update_decor(self, dt):
         """Atualiza só os emissores perto do jogador (os distantes ficam congelados, sem custo)."""
@@ -903,6 +852,77 @@ class Fase9(Phase):
                     em.update(dt)
         for em in self.pfx.values():
             em.update(dt)
+        for i, em in enumerate(self.crystal_fx):
+            if not self.got[i] and abs(self.crystals[i][0] - ex) < 80 and abs(self.crystals[i][2] - ez) < 80:
+                em.update(dt)
+        self.pollen.pos = self.pos + (0, 0.6, 0)
+        self.pollen.rate = 3 if self.dim > 0.5 else 8                   # mundo cinza: quase sem pólen
+        self.pollen.update(dt)
+
+    def build_fx(self):
+        """Efeitos em volta dos cristais e no ar:
+        - faíscas: partículas que nascem numa caixa em volta do cristal, sobem devagar (gravidade
+          negativa, arrasto) e esfriam de branco para ciano; somadas à tela (brilho aditivo);
+        - fragmentos: prismas pequenos em ÓRBITA. Cada um tem raio, altura, velocidade angular e fase
+          próprios, e a matriz é T(centro)·Ry(ω·t + φ)·T(r, h(t), 0)·Ry(giro próprio)·S - rotação em volta do
+          cristal composta com a rotação do próprio fragmento;
+        - pólen: pontinhos de luz flutuando em volta do jogador (o emissor acompanha a câmera, mas cada
+          partícula fica onde nasceu e só deriva com o vento)."""
+        cyan = ((0.0, (255, 255, 255)), (0.35, (160, 238, 255)), (1.0, (40, 100, 150)))
+        self.crystal_fx = []
+        for i, c in enumerate(self.crystals):
+            em = PX.Emitter(c + (0, -0.6, 0), rate=16, max_n=90, life=(1.2, 2.4), speed=(0.2, 0.8), direction=(0, 1, 0),
+                            spread=1.2, gravity=(0, 0.5, 0), drag=0.5, jitter=0.7, box=(1.4, 1.2, 1.4), colors=cyan,
+                            size=(0.09, 0.02), seed=300 + i)
+            em.glow = True
+            self.crystal_fx.append(em)
+        rnd = random.Random(31)
+        self.shards = [[(rnd.uniform(1.5, 2.3), rnd.uniform(-0.9, 1.1), rnd.uniform(35, 70) * rnd.choice((-1, 1)),
+                         rnd.uniform(0, 360), rnd.uniform(0.75, 1.1), rnd.uniform(0, 6.3)) for _ in range(6)]
+                       for _ in self.crystals]
+        self.pollen = PX.Emitter(self.pos, rate=7, max_n=110, life=(5.0, 9.0), speed=(0.05, 0.3), direction=(0, 1, 0),
+                                 spread=1.4, gravity=(0, 0.02, 0), drag=0.2, jitter=0.35, box=(22, 2.0, 22),
+                                 colors=((0.0, (255, 250, 210)), (0.5, (255, 240, 170)), (1.0, (120, 110, 60))),
+                                 size=(0.035, 0.02), seed=330)
+        self.pollen.glow = True
+
+    def draw_shards(self, r, center, shards, col, colors, light):
+        cm = self.full(self.crystal_m)
+        for rad, h, w, ph, s, bob in shards:
+            M = (cg.T3(*center) @ cg.Ry(self.t * w + ph) @ cg.T3(rad, h + 0.25 * math.sin(self.t * 1.7 + bob), 0)
+                 @ cg.Ry(self.t * 140 + ph) @ cg.Rz(18) @ cg.S3(s, s, s) @ cg.T3(0, -0.5, 0))
+            r.mesh(cm.verts, cm.faces, M, col, colors=colors, light=light)
+
+    # alcance de cada tipo de fonte sonora: distância em que o volume cai à metade, e o corte
+    # (antes 5/45 m e 2,8/30 m: um chafariz ainda era ouvido do outro lado da praça)
+    SOUND = {'amb_fountain': (2.6, 20.0), 'amb_brazier': (1.6, 13.0)}
+
+    def update_world_sound(self):
+        """SOM POSICIONAL: cada chafariz e braseiro (e os focos de fogo de Vorax) é uma fonte no mundo.
+        Volume de cada fonte: g = 1 / (1 + (d/d½)²), inverso do quadrado suavizado (d½ = distância em que
+        cai à metade). As fontes do mesmo tipo somam num canal só; o panorama é a média do lado de cada uma,
+        pesada por g: lado = (fonte - olho)·s / d, com s = f x up, o vetor "direita" da câmera (como no lookAt)."""
+        a = math.radians(self.yaw)
+        right = np.array([-math.cos(a), 0.0, math.sin(a)])
+        srcs = {'amb_fountain': [], 'amb_brazier': []}
+        for d in self.decor:
+            srcs['amb_fountain' if d['kind'] == 'fountain' else 'amb_brazier'].append((d['x'], d['z'], 1.0))
+        for vf in getattr(self, 'vfires', []):                           # fogo de Vorax: mais alto
+            if vf['hp'] > 0:
+                srcs['amb_brazier'].append((vf['p'][0], vf['p'][2], 3.0 * vf['hp'] / vf['max']))
+        for name, items in srcs.items():
+            half, cut = self.SOUND[name]
+            tot = side = 0.0
+            for x, z, w in items:
+                dx, dz = x - self.pos[0], z - self.pos[2]
+                dist = math.hypot(dx, dz)
+                if dist > cut:
+                    continue
+                g = w / (1.0 + (dist / half) ** 2) * (1.0 - dist / cut)
+                tot += g
+                side += g * (dx * right[0] + dz * right[2]) / max(dist, 0.5)
+            pan = 0.8 * side / tot if tot > 0 else 0.0
+            audio.get().positional(name, min(1.0, tot), pan)
 
     def draw_decor(self, r, eye):
         I4 = np.eye(4)
@@ -933,10 +953,11 @@ class Fase9(Phase):
         groups = {}
         for m, M, (x, z), cull in self.props:
             key = 'far' if m is mountain else (math.floor(x / 24), math.floor(z / 24))
-            groups.setdefault(key, []).append(((m.lod or m) if m in simple else m, M, x, z))
+            pick = self.full(m) if self.gpu or m not in simple else (m.lod or m)
+            groups.setdefault(key, []).append((pick, M, x, z))
         for tr in self.veg:
             key = (math.floor(tr['x'] / 24), math.floor(tr['z'] / 24))
-            groups.setdefault(key, []).append((tr['m'].lod or tr['m'], tr['M'], tr['x'], tr['z']))
+            groups.setdefault(key, []).append((self.full(tr['m']), tr['M'], tr['x'], tr['z']))
 
         def merge(items):
             vs, fs, cs, off = [], [], [], 0
@@ -959,11 +980,9 @@ class Fase9(Phase):
 
     def open_ground(self, x, z, margin=0.0):
         """Chão livre de caminho, castelo, lagos e reinos achatados (onde pode nascer grama)."""
-        if abs(x) < 2.4 + margin and -23 < z < 23:
+        if abs(x) < 2.4 + margin and PATH_Z[0] - 1 < z < PATH_Z[1] + 1:
             return False
-        if math.hypot(x - CASTLE[0], z - CASTLE[2]) < 9 + margin:
-            return False
-        if any(math.hypot(x - ax, z - az) < 10.5 + margin for ax, az in ALTAR_POS.values()):
+        if self.in_castle(x, z, 1.0 + margin):
             return False
         for cx, cz, ax, az in LAKES:
             if ((x - cx) / (ax + 1.8 + margin)) ** 2 + ((z - cz) / (az + 1.8 + margin)) ** 2 < 1:
@@ -979,7 +998,7 @@ class Fase9(Phase):
         x0, x1, z0, z1 = WORLD
         if not (x0 + 2 < x < x1 - 2 and z0 + 2 < z < z1 - 2) or not self.open_ground(x, z, margin + 2.2):
             return False
-        if math.hypot(x, z + 30) < 7 or math.hypot(x - VOLUMAR_POS[0], z - VOLUMAR_POS[2]) < 5:
+        if math.hypot(x - SPAWN[0], z - SPAWN[1]) < 7 or math.hypot(x - VOLUMAR_POS[0], z - VOLUMAR_POS[2]) < 5:
             return False
         if any(math.hypot(x - ax, z - az) < 7.5 + margin for ax, az in ALTARS):
             return False
@@ -992,8 +1011,10 @@ class Fase9(Phase):
     def build_vegetation(self, rnd, add):
         """Florestas, árvores isoladas, arbustos e pedras, sorteados por rejeição (free)."""
         x0, x1, z0, z1 = WORLD
-        forests = [(-56, -26, 15), (58, -36, 13), (-84, 70, 15), (18, 102, 14), (84, 22, 13), (-22, 62, 12),
-                   (44, 24, 9), (-50, 6, 9), (84, 118, 13), (-84, 124, 11), (-8, -42, 10), (-30, 100, 10)]
+        # florestas: centro espaçado; o raio cresce menos que o mapa, para os bosques ficarem densos
+        forests = [(*at(fx, fz), fr * 1.25) for fx, fz, fr in
+                   [(-56, -26, 15), (58, -36, 13), (-84, 70, 15), (18, 102, 14), (84, 22, 13), (-22, 62, 12),
+                    (44, 24, 9), (-50, 6, 9), (84, 118, 13), (-84, 124, 11), (-8, -42, 10), (-30, 100, 10)]]
         self.trees = []          # (x, z) - usado no minimapa e para manter a distância entre árvores
 
         def spot(margin, spread=None):
@@ -1012,8 +1033,8 @@ class Fase9(Phase):
             near_flat = any(math.hypot(x - f['x'], z - f['z']) < 11 for f in self.flat)
             return near_altar or (near_flat and rnd.random() < 0.6)
 
-        for n in range(104):
-            p = spot(0.6, rnd.choice(forests) if n < 74 else None)
+        for n in range(165):
+            p = spot(0.6, rnd.choice(forests) if n < 120 else None)
             if p is None:
                 continue
             x, z = p
@@ -1021,7 +1042,7 @@ class Fase9(Phase):
             if cursed(x, z):                              # a magia de Vorax adoece as árvores por perto
                 kind, sc = (('cursed_tree', rnd.uniform(6.5, 8.5)) if rnd.random() < 0.65
                             else ('dead_tree', rnd.uniform(4.5, 6.5)))
-            elif z > 66 or rnd.random() < 0.22:           # pinheiros dominam o norte
+            elif z > 66 * K or rnd.random() < 0.22:       # pinheiros dominam o norte
                 kind, sc = 'pine', rnd.uniform(9.0, 13.0)
             elif rnd.random() < 0.2:
                 kind, sc = 'oak_autumn', rnd.uniform(7.5, 10.0)
@@ -1036,14 +1057,48 @@ class Fase9(Phase):
                         all(math.hypot(x - f['x'], z - f['z']) > f['s'] for f in self.flat):
                     self.trees.append((x, z))
                     self.plant('cursed_tree', x, z, rnd.uniform(7, 9), rnd.uniform(0, 360), col=0.7)
-        for n in range(70):
-            p = spot(0.0, rnd.choice(forests) if n < 30 else None)
+        for n in range(110):
+            p = spot(0.0, rnd.choice(forests) if n < 50 else None)
             if p:
                 self.plant('bush', p[0], p[1], rnd.uniform(1.2, 2.1), rnd.uniform(0, 360))
-        for n in range(22):
+        for n in range(40):
             p = spot(0.5)
             if p:
                 add('rocks', p[0], p[1], rnd.uniform(1.5, 2.8), ry=rnd.uniform(0, 360))
+        self.build_flowers(rnd, add)
+
+    def build_flowers(self, rnd, add):
+        """Canteiros de flores do Nature Kit (Kenney, CC0): ao longo do caminho, em volta das casas, da
+        praça e dos lagos e espalhados pelo campo. Vitórias-régias boiam nos lagos."""
+        beds = ['flowers_a', 'flowers_b', 'flowers_c']
+        anchors = []
+        for z in np.arange(PATH_Z[0] + 6, PATH_Z[1] - 4, 7.0):          # margens do caminho
+            for side in (-1, 1):
+                anchors.append((side * rnd.uniform(3.2, 5.0), z + rnd.uniform(-2, 2), 1.5))
+        for x, z in [at(-14, 14), at(-21, 22), rel(HAMLET, 0, 8), at(-16, 6), PLAZA, HAMLET]:   # casas, poço, praças
+            for _ in range(4):
+                a = rnd.uniform(0, 2 * math.pi)
+                anchors.append((x + 6.5 * math.cos(a), z + 6.5 * math.sin(a), 2.0))
+        for cx, cz, ax, az in LAKES:                                      # margens dos lagos
+            for i in range(9):
+                a = 2 * math.pi * i / 9 + rnd.uniform(-0.2, 0.2)
+                anchors.append((cx + (ax + 3.4) * math.cos(a), cz + (az + 3.4) * math.sin(a), 1.2))
+        x0, x1, z0, z1 = WORLD
+        for _ in range(45):                                               # campo aberto
+            anchors.append((rnd.uniform(x0, x1), rnd.uniform(z0, z1), 0.0))
+        for ax, az, jit in anchors:
+            for _ in range(8):
+                x, z = ax + rnd.uniform(-jit, jit), az + rnd.uniform(-jit, jit)
+                if self.free(x, z, -1.6):
+                    add(rnd.choice(beds), x, z, rnd.uniform(1.1, 1.5), ry=rnd.uniform(0, 360))
+                    break
+        for cx, cz, ax, az in LAKES:
+            for i in range(6):
+                a = rnd.uniform(0, 2 * math.pi)
+                k = rnd.uniform(0.25, 0.75)
+                s_ = rnd.uniform(1.0, 1.6)
+                add(rnd.choice(('lily_large', 'lily_small')), cx + ax * k * math.cos(a), cz + az * k * math.sin(a),
+                    s_, ry=rnd.uniform(0, 360), sy=s_ * 0.45, y=0.0)
 
     def warm_up(self):
         """Prepara, ainda no carregamento, o que seria montado no primeiro uso (índices de faces das
@@ -1253,22 +1308,6 @@ class Fase9(Phase):
                 scenery.tree(s, A, x, 48, kname, 1)
         return s
 
-    def cloud_img(self, px, flip, seed=0):
-        key = (int(px) // 8 * 8, seed)
-        if key not in self._cloud_cache:
-            if len(self._cloud_cache) > 60:
-                self._cloud_cache.clear()
-            w = max(8, key[0])
-            s = pygame.Surface((w, w // 2), pygame.SRCALPHA)
-            rr = random.Random(seed)
-            for _ in range(9):
-                cx = rr.uniform(0.2, 0.8) * w
-                cy = rr.uniform(0.45, 0.7) * w / 2
-                rad = rr.uniform(0.12, 0.22) * w
-                pygame.draw.circle(s, (255, 255, 255, 120), (cx, cy), rad)
-            self._cloud_cache[key] = s
-        return self._cloud_cache[key]
-
     # --------------------------------------------------------------- câmera
     def forward(self):
         y, p = math.radians(self.yaw), math.radians(self.pitch)
@@ -1299,7 +1338,7 @@ class Fase9(Phase):
             self.pitch = max(-60, min(70, self.pitch - e.rel[1] * k))
 
     def shoot(self):
-        if self.cool > 0 or self.state == 'won':
+        if self.cool > 0 or self.state == 'won' or self.cut is not None:
             return
         self.cool = 0.28
         audio.sfx('bolt')
@@ -1312,11 +1351,29 @@ class Fase9(Phase):
         t = self.t
         self.update_people(dt)
         self.update_decor(dt)
-        if self.dragon is not None and self.state != 'won':
+        self.update_world_sound()
+        self.update_volumar(dt, paused)
+        if self.cut is not None:
+            if paused:
+                self.cut_paused(dt)
+            else:
+                self.update_cut(dt)
+            return
+        if self.dragon is not None and self.state in ('battle', 'won'):
             self.update_dragon(dt, paused)
-        if self.state in ('restore', 'epilogue'):
+        if self.state in ('restore', 'epilogue', 'limbo'):
             self.update_restore(dt)
             self.update_altars(dt)
+        self.flash = max(0.0, self.flash - dt * 1.2)
+        if self.portal is not None and self.state == 'restore':
+            self.portal.update(dt, self.pfx['arc_violet'])
+            if not paused and self.portal.near(self.pos):
+                self.enter_limbo()
+        if self.state == 'limbo' and self.limbo is not None:
+            self.limbo.update(dt)
+            pb = self.limbo.portal_back
+            if pb is not None and not paused and self.ritual is None and pb.near(self.pos):
+                self.return_world()
         if self.villagers:
             self.update_villagers(dt)
         if self.state == 'epilogue':
@@ -1325,6 +1382,7 @@ class Fase9(Phase):
             return
         self.cool -= dt
         self.hurt = max(0, self.hurt - dt)
+        self.iframes = max(0.0, self.iframes - dt)
         k = pygame.key.get_pressed()
         self.yaw += (k[pygame.K_LEFT] - k[pygame.K_RIGHT]) * 90 * dt
         self.pitch = max(-60, min(70, self.pitch + (k[pygame.K_UP] - k[pygame.K_DOWN]) * 60 * dt))
@@ -1333,21 +1391,26 @@ class Fase9(Phase):
         rt = np.array([-math.cos(y), 0, math.sin(y)])     # f x up (direita da câmera)
         mv = fw * (k[pygame.K_w] - k[pygame.K_s]) + rt * (k[pygame.K_d] - k[pygame.K_a])
         if np.linalg.norm(mv) > 0:
-            sp = 14 if (k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]) else 9
+            sp = 17 if (k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]) else 10.5     # mapa espaçado: anda um pouco mais
             self.step_t = getattr(self, 'step_t', 0) - dt
             if self.step_t <= 0:
                 audio.sfx('step_grass')
-                self.step_t = 0.27 if sp > 9 else 0.38
+                self.step_t = 0.27 if sp > 10.5 else 0.36
             new = self.pos + mv / np.linalg.norm(mv) * sp * dt
-            new[0] = max(WORLD[0], min(WORLD[1], new[0]))
-            new[2] = max(WORLD[2], min(WORLD[3], new[2]))
-            if not self.blocked(new):
+            if self.state == 'limbo':                     # no Limbo: a borda da ilha e os altares
+                new = self.limbo.constrain(new)
+                blocked = self.limbo.collide
+            else:
+                new[0] = max(WORLD[0], min(WORLD[1], new[0]))
+                new[2] = max(WORLD[2], min(WORLD[3], new[2]))
+                blocked = self.blocked
+            if not blocked(new):
                 self.pos = new
             else:
                 for ax in (0, 2):
                     cand = self.pos.copy()
                     cand[ax] = new[ax]
-                    if not self.blocked(cand):
+                    if not blocked(cand):
                         self.pos = cand
                         break
         # olho = chão + altura dos olhos; o chão é suavizado (subir um degrau não dá trancos)
@@ -1376,59 +1439,73 @@ class Fase9(Phase):
         for b in self.bolts:
             b['p'] = b['p'] + b['v'] * dt
             b['t'] -= dt
-            if self.dragon is not None and self.state == 'battle':
-                if np.linalg.norm(b['p'] - self.dragon['p']) < 4.6:
-                    b['t'] = 0
-                    self.pfx['spark'].burst(45, b['p'])
-                    self.dragon['hp'] -= 1
-                    audio.sfx('bolt_hit')
-                    audio.sfx('dragon_hurt', 0.8)
-                    self.dragon['flash'] = 0.25
-                    self.play('Hit')
-                    if self.dragon['hp'] <= 0:
-                        self.play('Death', 0.9)
-                        self.state = 'won'
-                        self.dragon_dead = 0.01
-                        audio.sfx('dragon_die')
-                        audio.sfx('explosion', 0.8)
-                        self.toast('O último cristal se partiu! O feitiço se desfaz!', C['gold'], 5)
+            if self.dragon is not None and self.state == 'battle' and self.cut is None and self.dragon_hit(b['p']):
+                b['t'] = 0
+                self.pfx['spark'].burst(45, b['p'])
+                audio.sfx('bolt_hit')
+                self.damage_dragon()
         for b in self.bolts:                     # rastro de faíscas dos raios
             self.pfx['spark'].burst(1, b['p'], speed=(0.2, 1.0))
         self.bolts = [b for b in self.bolts if b['t'] > 0 and b['p'][1] > 0]
-        # bolas de fogo do dragão
-        for f in self.fires:
+        # empurrão (garra e cauda): velocidade que acaba em knock_t segundos, com colisão
+        if self.knock_t > 0:
+            self.knock_t -= dt
+            new = self.pos + self.knock * dt
+            if self.state == 'limbo':
+                new = self.limbo.constrain(new)
+                if not self.limbo.collide(new):
+                    self.pos = new
+            else:
+                new[0] = max(WORLD[0], min(WORLD[1], new[0]))
+                new[2] = max(WORLD[2], min(WORLD[3], new[2]))
+                if not self.collide(new):
+                    self.pos = new
+        # bolas de fogo do dragão (as da chuva de meteoros explodem em área ao tocar o chão)
+        for f in list(self.fires):
             f['p'] = f['p'] + f['v'] * dt
             f['t'] -= dt
-            if np.linalg.norm(f['p'] - self.pos) < 1.3:
+            if f['t'] > 0 and np.linalg.norm(f['p'] - self.pos) < 1.3:
                 f['t'] = 0
                 self.pfx['flame'].burst(40, f['p'], speed=(1.0, 5.0))
-                self.hearts -= 1
-                audio.sfx('hurt')
-                self.hurt = 0.5
-                if self.hearts <= 0:
-                    self.toast('Você foi achatado! A batalha recomeça.', C['red'], 3)
-                    self.hearts = 3
-                    self.pos = self.arena + np.array([0.0, EYE_H, 0.0])
-                    self.yaw, self.pitch = 0.0, 8.0
-                    self.dragon['hp'] = self.dragon['max']
-                    self.play('Flying')
-                    self.fires = []
-                    break
+                audio.sfx('vx_fire_hit', 0.8)
+                if self.hurt_player():
+                    return
         for f in self.fires:                     # rastro de fogo; explode ao tocar o chão
             self.pfx['flame'].burst(3, f['p'], speed=(0.2, 1.2))
-            if f['p'][1] < 0.3 and f['t'] > 0:
+            gy = self.ground_y(f['p'][0], f['p'][2])
+            if f['p'][1] < gy + 0.3 and f['t'] > 0:
                 f['t'] = 0
-                self.pfx['flame'].burst(35, f['p'], speed=(1.0, 5.0))
+                self.pfx['flame'].burst(35 if not f.get('splash') else 70, f['p'], speed=(1.0, 5.0 + 2 * f.get('splash', 0)))
                 self.pfx['dust'].burst(12, f['p'], speed=(1.0, 3.0))
+                if not f.get('splash'):
+                    k = max(0.15, min(0.6, 1.0 - math.hypot(*(f['p'] - self.pos)[[0, 2]]) / 50))
+                    audio.sfx('vx_fire_hit', k)
+                if f.get('splash'):
+                    audio.sfx('vx_meteor', 0.8)
+                    audio.sfx('vx_fire_hit', 0.5)
+                    self.burns.append({'p': np.array([f['p'][0], gy, f['p'][2]]), 't': 1.8, 'max': 1.8, 'r': 1.7})
+                    if math.hypot(f['p'][0] - self.pos[0], f['p'][2] - self.pos[2]) < f['splash'] and self.hurt_player():
+                        return
         self.fires = [f for f in self.fires if f['t'] > 0 and f['p'][1] > -0.5]
-        if self.dragon_dead:
+        # chão em chamas: queima quem pisa
+        for bn in self.burns:
+            bn['t'] -= dt
+            if random.random() < 0.6:
+                self.pfx['flame'].burst(1, bn['p'] + np.array([random.uniform(-1, 1) * bn['r'] * 0.7, 0.2,
+                                                                 random.uniform(-1, 1) * bn['r'] * 0.7]), speed=(0.5, 2.0))
+            if bn['t'] > 0.3 and math.hypot(bn['p'][0] - self.pos[0], bn['p'][2] - self.pos[2]) < bn['r']:
+                if self.hurt_player():
+                    return
+        self.burns = [bn for bn in self.burns if bn['t'] > 0]
+        if self.dragon_dead and self.dragon is not None:
             if self.dragon_dead < 1.6 <= self.dragon_dead + dt:     # o corpo bate no chão: poeira
                 self.pfx['dust'].burst(160, np.array([self.dragon['p'][0], 0.3, self.dragon['p'][2]]))
                 audio.sfx('thud')
                 audio.sfx('victory')
+                self.toast('Vorax caiu! Aperte E para SELÁ-LO no último cristal.', C['gold'], 6)
             self.dragon_dead += dt
-            if self.dragon_dead > 4.2 and self.state == 'won':
-                self.start_restore()
+        if self.seal_t is not None:
+            self.update_seal(dt)
 
     # ================================================================ RESTAURAÇÃO
     def start_restore(self):
@@ -1444,16 +1521,132 @@ class Fase9(Phase):
             p = np.array([x, 0.1, z])
             self.vfires.append({'p': p, 'hp': 90, 'max': 90,
                                 'em': [PX.fire(p, 1.7, seed=60 + i, max_n=110), PX.smoke(p + (0, 1.2, 0), 1.6, seed=70 + i)]})
-        self.say([('Vorax', 'dragon', 'Ugh... vocês... venceram... Mas meu último sopro... já foi lançado...'),
-                  ('Sir Lineu', 'knight', 'O céu ficou cinza! E os reinos continuam esmagados... e aquilo é fumaça?'),
-                  ('Volumar', 'wizard', 'O feitiço se partiu em TRÊS marcas: a forma dos reinos, o fogo de Vorax e a luz do '
-                                        'Sol. Vou levá-lo à Praça do Castelo. Daqui se chega aos três santuários antigos, um para cada ritual.')],
-                 then=self.go_to_plaza)
+        self.vol_mode = 'spirit'
+        self.wz.update({'anim': 'Idle', 'at': 0.0, 'speed': 1.0, 'base': 'Idle'})     # de pé de novo, como espírito
+        self.volumar_pos = self.pos + self.side_vec() * 3.5 + self.fwd_flat() * 2.0
+        self.volumar_pos[1] = 0.0
+        self.pfx['magic'].burst(200, self.volumar_pos + np.array([0, 1.2, 0]))
+        audio.sfx('magic_chime')
+        self.path_k = 0.0                       # sem Lineia, as estradas se apagam
+        self.say([('Vorax', 'dragon', '(de dentro do cristal) Hehehe... vocês me SELARAM... mas não podem me matar. '
+                                      'Ninguém pode.'),
+                  ('Sir Lineu', 'knight', 'O que ele quer dizer? O céu ficou cinza, as cores estão sumindo... '
+                                          'Volumar, se você estivesse aqui...'),
+                  ('Volumar', 'wizard', 'E quem disse que eu não estou, Lineu?'),
+                  ('Sir Lineu', 'knight', 'VOLUMAR?! Você está... transparente! Brilhando!'),
+                  ('Volumar', 'wizard', 'Um ser volumétrico não morre: o sopro de Vorax destruiu meu corpo, mas não o meu '
+                                        'VOLUME. E agora eu entendi o que ele quis dizer. Ouça bem.'),
+                  ('Volumar', 'wizard', 'Os deuses antigos não podem morrer. Cada um é a própria Arte em pessoa: matar um '
+                                        'deus apagaria a Arte dele do mundo... e o mundo desmoronaria.'),
+                  ('Volumar', 'wizard', 'Vorax sabia disso. Ele nunca matou os outros quatro: SELOU cada um e tomou a Arte '
+                                        'deles para si. Foi assim que conseguiu achatar Planícia.'),
+                  ('Sir Lineu', 'knight', 'E agora que selamos o próprio Vorax...'),
+                  ('Volumar', 'wizard', '...as cinco Artes ficaram sem dono. Veja: os reinos continuam esmagados, o fogo dele '
+                                        'queima a Fazenda Plana, o Sol se apagou, as cores desbotam e as estradas sumiram. '
+                                        'Planícia vai mergulhar no CAOS.'),
+                  ('Volumar', 'wizard', 'Mas há esperança. Antes de cair, Origo, o deus do Ponto, escondeu as armas dos '
+                                        'deuses num lugar fora do mundo: o LIMBO.')],
+                 then=self.open_portal)
 
-    def go_to_plaza(self):
-        self.pos = np.array([0.0, EYE_H, -6.0])
+    def open_portal(self):
+        """Um portal para o Limbo se abre perto do cristal onde Vorax está selado."""
+        c = self.seal_c if self.seal_c is not None else self.arena
+        u = self.pos - np.array([c[0], self.pos[1], c[2]])
+        u = cg.normalize(u) if np.linalg.norm(u) > 1e-3 else np.array([0, 0, -1.0])
+        p = np.array([c[0], 0.0, c[2]]) + u * 7.0
+        p[1] = self.ground_y(p[0], p[2])
+        self.portal = LB.Portal(p, math.degrees(math.atan2(u[0], u[2])))
+        audio.sfx('portal_open', 1.0)
+        audio.sfx('sp_charge', 0.8)
+        self.pfx['arc_violet'].burst(200, self.portal.center())
+        self.say([('Volumar', 'wizard', 'Um portal! Ele leva ao Limbo. Mas eu não posso entrar: sem corpo, eu me perderia '
+                                        'entre os mundos. Você terá de ir sozinho, Lineu.'),
+                  ('Sir Lineu', 'knight', 'Sozinho... Tudo bem. Por Planícia!')])
+
+    def enter_limbo(self):
+        if self.limbo is None:
+            self.limbo = LB.Limbo(self)
+        self.state = 'limbo'
+        self.pos = self.limbo.spawn() + np.array([0, EYE_H, 0])
+        self.gy = 0.0
+        self.yaw, self.pitch = 0.0, 4.0
+        self.flash = 1.0
+        audio.sfx('portal_whoosh', 1.0)
+        audio.sfx('phase_jump', 0.7)
+        audio.music('limbo')                       # trilha própria do Limbo (Sirens in Darkness, CC0)
+        audio.ambience(['amb_dimension', 'amb_wind'])
+        self.say([('Sir Lineu', 'knight', 'Que lugar é este? Não há chão além desta ilha... só estrelas, para todos os lados.'),
+                  ('Sir Lineu', 'knight', 'Aquele desenho no chão... é o PENTAGRAMA da lenda! E em cada ponta, um altar com '
+                                          'uma arma.'),
+                  ('Eco de Origo', 'ghost', 'Bem-vindo ao Limbo, viajante. Aqui repousam as armas dos cinco. Que o digno as '
+                                            'desperte.')])
+
+    def try_weapon(self, key):
+        """Antes do livro: a arma repele Lineu (ele não tem sangue divino)."""
+        k = [g['key'] for g in LB.GODS].index(key)
+        g = LB.GODS[k]
+        a = LB.altar_pos(k)
+        self.pfx['arc_gold'].burst(120, a + np.array([0, 2.6, 0]))
+        self.pfx['spark'].burst(60, a + np.array([0, 2.6, 0]))
+        audio.sfx('sp_break', 1.0)
+        audio.sfx('forcefield', 0.8)
+        self.hurt = 0.35
+        v = self.pos - a
+        v[1] = 0
+        self.knock = cg.normalize(v) * 10.0
+        self.knock_t = 0.25
+        lines = [('Sir Lineu', 'knight', f'AI! O {g["arma"]} me repeliu como um raio!')]
+        if not self.limbo.tried:
+            lines += [('Eco de Origo', 'ghost', 'Só o sangue dos deuses empunha estas armas, mortal.'),
+                      ('Sir Lineu', 'knight', 'Sangue divino... eu sou só um cavaleiro nascido na grade de pixels.'),
+                      ('Sir Lineu', 'knight', 'Mas o que é aquilo no centro do pentagrama? Um sexto altar, quebrado... e um '
+                                              'livro brilhando em cima dele.')]
+        self.limbo.tried = True
+        self.say(lines)
+
+    def read_book(self):
+        """'A Arte dos Geômetras': Lineu reconhece as cinco Artes que aprendeu na jornada."""
+        self.limbo.book = True
+        c = LB.LIMBO + LB.BOOK_POS + np.array([0, 1.6, 0])
+        self.pfx['arc_gold'].burst(300, c)
+        self.pfx['arc_violet'].burst(200, c)
+        for k, g in enumerate(LB.GODS):                     # um raio de luz do livro até cada altar
+            self.pfx['arc_gold'].burst(80, LB.altar_pos(k) + np.array([0, 1.5, 0]))
+        audio.sfx('magic_chime', 1.0)
+        audio.sfx('sp_charge', 1.0)
+        audio.sfx('powerup', 0.8)
+        self.flash = 0.6
+        self.say([('A Arte dos Geômetras', '', '"Ponto. Reta. Cor. Curva. Luz. Os deuses as criaram, mas nenhuma Arte '
+                                               'pertence a um sangue: ela pertence a quem a estuda."'),
+                  ('Sir Lineu', 'knight', 'A capa tem o pentagrama da lenda... e quando eu toco o livro, eu... eu RECONHEÇO '
+                                          'cada símbolo!'),
+                  ('Sir Lineu', 'knight', 'O pixel que acende na grade, a reta de um ponto a outro, as cores que se '
+                                          'misturam, as curvas de Bézier, a luz e a sombra... Eu aprendi tudo isso na jornada!'),
+                  ('Eco de Origo', 'ghost', 'Então a profecia falava de você: alguém nascido na grade de pixels, que aprendeu '
+                                            'as artes perdidas. Um GEÔMETRA.'),
+                  ('Eco de Origo', 'ghost', 'As armas agora respondem a você. Cada altar guarda um desafio da sua Arte. '
+                                            'Desperte as cinco e Planícia sairá do caos.')])
+
+    def open_portal_back(self):
+        self.limbo.portal_back = LB.Portal(self.limbo.spawn() + np.array([0, 0, -2.0]), 0.0)
+        audio.sfx('portal_open', 1.0)
+        self.toast('O portal de volta se abriu na borda da ilha.', C['gold'], 4)
+
+    def return_world(self):
+        self.state = 'restore'
+        self.portal = None
+        self.flash = 1.0
+        audio.sfx('portal_whoosh', 1.0)
+        self.go_to_plaza(quiet=True)
+        self.start_epilogue(back=True)
+
+    def go_to_plaza(self, quiet=False):
+        self.pos = np.array([0.0, EYE_H, -6.0 * K])
         self.yaw, self.pitch = 0.0, 6.0
+        self.volumar_pos = self.pos + np.array([3.0, -EYE_H, 4.0])
         audio.sfx('portal_whoosh')
+        if quiet:
+            return
         self.say([('Volumar', 'wizard', 'Os santuários foram erguidos por deuses antigos, muito antes de Planícia ser plana. '
                                         'O roxo, da Forma, fica a noroeste, além do castelo. O azul, da Água, a leste, '
                                         'depois do lago. O dourado, da Luz, a sudoeste.'),
@@ -1461,22 +1654,21 @@ class Fase9(Phase):
                   ('Sir Lineu', 'knight', 'Sussurros. Claro. Nada assustador nisso.')])
 
     def near_altar(self):
-        if self.state != 'restore' or self.ritual:
+        """Altar do Limbo ao alcance (cujo ritual ainda não foi feito)."""
+        if self.state != 'limbo' or self.ritual or self.limbo is None:
             return None
-        for k, (x, z) in ALTAR_POS.items():
-            if k not in self.restored and math.hypot(self.pos[0] - x, self.pos[2] - z) < 3.4 and \
-                    getattr(self, 'gy', 0.0) > SHRINE_H - 0.15:
-                return k
-        return None
+        k = self.limbo.near_altar(self.pos)
+        return k if k is not None and k not in self.restored else None
 
     def open_ritual(self, key):
         if key in self.restored or self.ritual:
             return
-        cls = {'forma': RT.RitualForma, 'agua': RT.RitualAgua, 'luz': RT.RitualLuz}[key]
+        cls = {'forma': RT.RitualForma, 'agua': RT.RitualAgua, 'luz': RT.RitualLuz, 'croma': RT.RitualCroma,
+               'lineia': RT.RitualLineia}[key]
         rt = self.rituals.get(key) or cls(self)
         self.rituals[key] = rt
         self.ritual = rt
-        self.cam_blend = 0.0
+        self.cam_blend = 1.0 if self.state == 'limbo' else 0.0      # do Limbo, a visão abre direto no mundo
         self.concept_title, self.concept = rt.concept_title, rt.concept
         audio.sfx('book_open')
         if key == 'forma':
@@ -1498,7 +1690,10 @@ class Fase9(Phase):
 
     def ritual_done(self, rt):
         self.restored.add(rt.key)
+        self.update_dim()
         rt.close_t = 1.8
+        if rt.key == 'lineia':
+            self.path_restore_t = self.t
         if rt.key == 'forma':
             self.rise_t = self.t
             self.spawn_villagers()
@@ -1515,8 +1710,16 @@ class Fase9(Phase):
         """O Sol volta: luz direcional nova, termo especular de Phong e sombras planares."""
         self.r.light = cg.normalize(L)
         self.r.spec = (0.32, 24.0)
-        self.dim_target = 0.0
+        self.update_dim()
         self.build_shadows()
+
+    def update_dim(self):
+        """Mundo cinza: metade é a falta de Sol (Lúmen), metade a falta de cor (Croma, 1/3 por pigmento)."""
+        self.dim_target = 0.5 * (0.0 if 'luz' in self.restored else 1.0) + 0.5 * (1.0 - self.croma_n / 3.0)
+
+    def croma_paint(self, n):
+        self.croma_n = n
+        self.update_dim()
 
     def build_shadows(self):
         """SOMBRAS PLANARES: cada objeto é projetado no chão ao longo da luz (Pₛ = P - (P_y/L_y)·L) e o
@@ -1533,9 +1736,9 @@ class Fase9(Phase):
             hull = cg.convex_hull(sh[:, [0, 2]])
             if len(hull) >= 3:
                 polys.append(hull)
-        mountain = MDL.load('mountain')
+        skip = {id(MDL.load(n)) for n in ('mountain', 'lily_large', 'lily_small')}   # sem sombra (longe / na água)
         for m, M, _, _ in self.props:
-            if m is not mountain:
+            if id(m) not in skip:
                 add((m.lod or m).verts, M)
         for tr in self.veg:
             add((tr['m'].lod or tr['m']).verts, tr['M'])
@@ -1546,11 +1749,6 @@ class Fase9(Phase):
             mesh = self.fountain_mesh if d['kind'] == 'fountain' else self.brazier_mesh
             add(mesh[0], cg.T3(d['x'], 0, d['z']))
         add(self.obelisk_mesh[0], cg.T3(*self.obelisk_pos))
-        for s in self.shrines.values():
-            m, Mw = s['parts'][0]                           # o círculo de invocação
-            add(m.verts, Mw)
-            for Ms in s['statues'][2:]:                     # os guardiões no chão, junto ao muro
-                add(self.sp['estatua'].verts, Ms)
         # cada contorno vira um octógono (8 vértices, repetindo o último se faltar): todas as sombras caem
         # num único grupo de faces e o renderizador as processa de uma vez, vetorizado
         V, F = [], []
@@ -1574,7 +1772,9 @@ class Fase9(Phase):
         self.dim += (self.dim_target - self.dim) * min(1.0, dt * 1.2)
         if abs(self.dim - self.dim_target) < 0.01:
             self.dim = self.dim_target
-        self.r.dim = self.dim
+        self.r.dim = 0.0 if (self.state == 'limbo' and self.ritual is None) else self.dim
+        if getattr(self, 'path_restore_t', None) is not None:
+            self.path_k = min(1.0, (self.t - self.path_restore_t) / 2.0)
         for f in self.vfires:
             for em in f['em']:
                 em.update(dt)
@@ -1592,19 +1792,22 @@ class Fase9(Phase):
     def after_ritual(self, key):
         n = len(self.restored)
         lines = {
-            'forma': ('Sir Lineu', 'knight', 'Os reinos estão se ERGUENDO! Os planicianos agora têm frente, lado... e verso!'),
-            'agua': ('Sir Lineu', 'knight', 'Nenhuma chama sobrou. Cada gotinha seguiu sua parábola até o alvo!'),
-            'luz': ('Sir Lineu', 'knight', 'O Sol voltou! As cores... o brilho nas superfícies... e as SOMBRAS no chão!'),
+            'agua': ('Sir Lineu', 'knight', 'O Cajado da Centelha acendeu! E lá em Planícia não sobrou nenhuma chama de Vorax.'),
+            'lineia': ('Sir Lineu', 'knight', 'O Arco do Horizonte brilha... e as estradas de Planícia voltaram a ligar os reinos!'),
+            'croma': ('Sir Lineu', 'knight', 'O prisma se encheu de cores! Planícia não está mais desbotada.'),
+            'forma': ('Sir Lineu', 'knight', 'As adagas de Bézia despertaram! Os reinos estão se ERGUENDO: os planicianos agora '
+                                             'têm frente, lado... e verso!'),
+            'luz': ('Sir Lineu', 'knight', 'A Espada Solar arde como o próprio Sol! E lá fora as sombras voltaram ao chão.'),
         }
         msg = [lines[key]]
-        if n < 3:
-            msg.append(('Volumar', 'wizard', f'{n} de 3 marcas desfeitas. Siga os sussurros até o próximo santuário.'))
+        if n < 5:
+            msg.append(('Sir Lineu', 'knight', f'{n} de 5 armas despertas. Faltam {5 - n}.'))
             self.say(msg)
         else:
-            msg += [('Volumar', 'wizard', 'As três marcas do feitiço se desfizeram. Planícia voltou a ser como era antes de '
-                                          'Vorax - não, MELHOR: agora ela tem profundidade, luz e sombra.'),
-                    ('Sir Lineu', 'knight', 'Então este é o mundo de verdade... Obrigado, Volumar.')]
-            self.say(msg, then=self.start_epilogue)
+            msg += [('Eco de Origo', 'ghost', 'As cinco Artes voltaram ao mundo - não pelas mãos dos deuses, mas pelas de um '
+                                              'Geômetra. Planícia está salva do caos.'),
+                    ('Eco de Origo', 'ghost', 'As armas ficam aqui, guardadas para sempre. O portal o levará de volta, Lineu.')]
+            self.say(msg, then=self.open_portal_back)
 
     # ================================================================ ALDEÕES 3D
     def spawn_villagers(self):
@@ -1617,7 +1820,7 @@ class Fase9(Phase):
         for kg in self.kingdoms:
             ox, oz = kg['o'][0], kg['o'][2]
             zones.append(((ox + 1, ox + kg['w'] - 1, oz + 1, oz + kg['h'] - 1), len(kg['folk'])))
-        zones.append(((-12.0, 12.0, -14.0, 4.0), 4))           # praça do castelo
+        zones.append(((-12.0 * K, 12.0 * K, -14.0 * K, 4.0 * K), 4))   # praça do castelo
         for zone, n in zones:
             for _ in range(n):
                 x, z = self.villager_spot(zone, rnd)
@@ -1632,7 +1835,7 @@ class Fase9(Phase):
         x0, x1, z0, z1 = zone
         for _ in range(40):
             x, z = rnd.uniform(x0, x1), rnd.uniform(z0, z1)
-            if any(math.hypot(x - cx, z - cz) < r + 0.6 for cx, cz, r in self.colliders):
+            if any(math.hypot(x - cx, z - cz) < r + 0.6 for cx, cz, r in self.colliders) or self.in_castle(x, z, 1.0):
                 continue
             if any(math.hypot(x - f['x'], z - f['z']) < f['s'] * 0.75 for f in self.flat):
                 continue
@@ -1718,15 +1921,23 @@ class Fase9(Phase):
         self.say([(v['name'], None, line)])
 
     # ================================================================ PASSEIO LIVRE
-    def start_epilogue(self):
+    def start_epilogue(self, back=False):
         """No lugar da cena final: Lineu fica livre para passear pelo mundo 3D restaurado."""
         self.state = 'epilogue'
-        self.volumar_pos = np.array([4.0, 0.0, -3.0])
+        self.volumar_pos = np.array([4.0 * K, 0.0, -3.0 * K])
         self.game.mark_done(self.index)
         audio.music('ending')
         audio.ambience(['amb_village', 'amb_field'])
         self.toast('Planícia restaurada! Passeie à vontade.', C['gold'], 4)
-        self.say([('Volumar', 'wizard', 'Vá, Lineu: este mundo agora é seu também. Passeie, converse com os planicianos, '
+        first = []
+        if back:
+            first = [('Volumar', 'wizard', 'Lineu! Você voltou! E olhe só para Planícia: as cores, a luz, as estradas, os '
+                                           'reinos erguidos... está tudo de volta!'),
+                     ('Sir Lineu', 'knight', 'O livro dizia que uma Arte pertence a quem a estuda. Os deuses continuam '
+                                             'selados... mas as Artes voltaram ao mundo.'),
+                     ('Volumar', 'wizard', 'Um Geômetra. Eu sempre soube que havia algo de especial naquele cavaleiro de '
+                                           'pixels.')]
+        self.say(first + [('Volumar', 'wizard', 'Vá, Lineu: este mundo agora é seu também. Passeie, converse com os planicianos, '
                                         'olhe tudo de todos os ângulos. Quando quiser encerrar a jornada, me procure aqui na praça.')])
 
     def near_volumar(self):
@@ -1783,13 +1994,22 @@ class Fase9(Phase):
                 self.game.goto_menu()
             return
         if not (self.dialog and self.dialog.active) and e.type == pygame.KEYDOWN:
+            if e.key == pygame.K_e and self.seal_ready():
+                self.start_seal()
+                return
             if self.ritual and e.key == pygame.K_ESCAPE:
                 self.close_ritual()
                 return
-            if e.key == pygame.K_e and self.ritual is None:
-                if self.near_altar():
+            if e.key == pygame.K_e and self.ritual is None and self.state == 'limbo':
+                k = self.limbo.near_altar(self.pos)
+                if self.limbo.near_book(self.pos) and not self.limbo.book:
+                    self.read_book()
+                elif k is not None and not self.limbo.book:
+                    self.try_weapon(k)
+                elif self.near_altar():
                     self.open_ritual(self.near_altar())
-                    return
+                return
+            if e.key == pygame.K_e and self.ritual is None:
                 v = self.near_villager()
                 dv = math.hypot(v['x'] - self.pos[0], v['z'] - self.pos[2]) if v else 1e9
                 dw = math.hypot(self.volumar_pos[0] - self.pos[0], self.volumar_pos[2] - self.pos[2])
@@ -1822,6 +2042,7 @@ class Fase9(Phase):
         else:
             self.state = 'battle'
             self.spawn_dragon()
+            self.volumar_join()
             audio.music('boss')
             audio.sfx('roar')
             audio.sfx('wings')
@@ -1831,7 +2052,10 @@ class Fase9(Phase):
                       ('Vorax', 'dragon', 'Tolos! Enquanto eu viver, o mundo continuará PLANO. Esmaguei seu reino até '
                                           'virar pixels... e farei o mesmo com você!'),
                       ('Volumar', 'wizard', 'Mire com a câmera, Lineu! O centro da tela é a direção de projeção. '
-                                            'ESPAÇO ou clique lança os raios. Desvie das bolas de fogo andando!'),
+                                            'ESPAÇO ou clique lança os raios. Desvie do fogo andando e, quando ele pousar, '
+                                            'fique longe das garras e saia da frente do sopro!'),
+                      ('Volumar', 'wizard', 'E desta vez você não luta sozinho: eu ataco com minhas magias e, se você se ferir, '
+                                            'eu curo você!'),
                       ('Sir Lineu', 'knight', 'Por Planícia... e pela Terceira Dimensão!')])
 
     def flat_height(self):
@@ -1856,78 +2080,1327 @@ class Fase9(Phase):
             elif random.random() < 0.003:
                 p['wait'] = random.uniform(0.5, 1.5)
 
+    @staticmethod
+    def in_castle(x, z, margin=0.0):
+        """Dentro da fortaleza (caixa da muralha, mais a margem)?"""
+        x0, x1, z0, z1 = CASTLE_BOX
+        return x0 - margin < x < x1 + margin and z0 - margin < z < z1 + margin
+
     def collide(self, p):
+        if self.in_castle(p[0], p[2], 0.4):
+            return True
         for x, z, r in self.colliders:
             if math.hypot(p[0] - x, p[2] - z) < r:
                 return True
         return any(((p[0] - cx) / ax) ** 2 + ((p[2] - cz) / az) ** 2 < 1 for cx, cz, ax, az in LAKES)
 
+    # ================================================================ VORAX (IA)
+    # Vorax é uma MÁQUINA DE ESTADOS. Cada estado (d['m']) cuida do movimento e dos golpes por d['mt'] segundos:
+    #   no ar:    'orbit' (circula cuspindo fogo), 'volley' (paira e cospe leques de bolas de fogo),
+    #             'strafe' (voo rasante soprando fogo no chão), 'rain' (chuva de meteoros, só furioso),
+    #             'land' (desce perto do jogador)
+    #   em terra: 'roar', 'stalk' (anda/corre até o jogador), 'claw' (garras), 'breath' (sopro de fogo),
+    #             'tail' (chicotada de cauda) e 'takeoff' (volta a voar)
+    # As animações em terra (Idle, Walk, Run) vêm do glTF; garra, sopro, rugido e cauda são sintetizadas
+    # sobre elas em tools/bake_gltf.py, somando rotações aos ossos.
     def spawn_dragon(self):
-        self.dragon = {'a': 0.0, 'p': self.arena + np.array([0, 12, -20.0]), 'hp': 10, 'max': 10, 'fire_t': 3.0,
-                       'flash': 0, 'yaw': 0.0, 'bank': 0.0, 'anim': 'Flying', 'at': 0.0, 'speed': 1.0}
+        self.dragon = {'p': self.arena + np.array([0, 12, -20.0]), 'hp': 14, 'max': 14, 'flash': 0, 'yaw': 0.0,
+                       'bank': 0.0, 'anim': 'Flying', 'at': 0.0, 'speed': 1.0, 'base': 'Flying',
+                       'vel': np.zeros(3), 'a': 0.0, 'fire_t': 3.0, 'air_n': 0}
+        self.burns, self.warns, self.enraged = [], [], False
+        self.set_mode('orbit')
 
     def play(self, anim, speed=1.0):
-        """Troca a animação de Vorax (ataque e dano tocam uma vez e voltam ao voo; a morte fica no fim)."""
+        """Troca a animação de Vorax. As de golpe tocam uma vez e voltam à base (voo, parado, andando...);
+        as de morte ficam no último quadro."""
         d = self.dragon
-        if d['anim'] == 'Death':
+        if d['anim'] in ('Death', 'DeathGround'):
             return
         d['anim'], d['at'], d['speed'] = anim, 0.0, speed
 
+    def set_base(self, anim, speed=1.0):
+        """Animação contínua de fundo (Flying, Idle, Walk, Run). Se nada estiver tocando por cima, troca já."""
+        d = self.dragon
+        d['base'], d['base_speed'] = anim, speed
+        if d['anim'] in DRAGON_LOOPS:
+            if d['anim'] != anim:
+                d['anim'], d['at'] = anim, 0.0
+            d['speed'] = speed
+
+    def grounded(self):
+        return self.dragon is not None and self.dragon['anim'] in DRAGON_GROUND
+
+    def set_mode(self, m, **kw):
+        d = self.dragon
+        d['m'], d['mt'], d['done'] = m, 0.0, set()
+        d.update(kw)
+        k = 0.75 if self.enraged else 1.0
+        if m == 'orbit':
+            c = self.orbit_center()
+            d['a'] = math.atan2(d['p'][0] - c[0], -(d['p'][2] - c[2]) / 0.8)
+            d['dur'] = random.uniform(3.5, 5.5) * k
+            self.set_base('Flying')
+        elif m == 'strafe':
+            u = self.pos - d['p']
+            u[1] = 0
+            u = cg.normalize(u) if np.linalg.norm(u) > 1e-3 else np.array([0, 0, 1.0])
+            a = math.radians(random.uniform(-20, 20))
+            u = np.array([u[0] * math.cos(a) + u[2] * math.sin(a), 0, -u[0] * math.sin(a) + u[2] * math.cos(a)])
+            c = np.array([self.pos[0], 0, self.pos[2]])
+            d['u'], d['s0'], d['s'], d['phase'] = u, c - u * 34, 0.0, 'go'
+            d['burn_s'] = 0.0
+        elif m == 'land':
+            u = d['p'] - self.pos
+            u[1] = 0
+            u = cg.normalize(u) if np.linalg.norm(u) > 1e-3 else np.array([0, 0, 1.0])
+            L = self.pos + u * 16
+            L[0] = max(WORLD[0] + 12, min(WORLD[1] - 12, L[0]))
+            L[2] = max(WORLD[2] + 12, min(WORLD[3] - 12, L[2]))
+            d['L'], d['phase'] = np.array([L[0], 0, L[2]]), 'go'
+        elif m == 'roar':
+            self.play('Roar', 1.0)
+            audio.sfx('vx_roar_big', 1.0)
+        elif m == 'claw':
+            self.play('Claw', 1.15 if self.enraged else 1.0)
+            audio.sfx('vx_attack', 1.0)
+        elif m == 'tail':
+            self.play('Tail', 1.0)
+            audio.sfx('vx_growl', 0.9)
+        elif m == 'breath':
+            self.play('Breath', 1.0)
+            audio.sfx('vx_inhale', 1.0)
+            audio.sfx('growl', 0.6)
+            d['burn_t'] = 0.0
+        elif m == 'takeoff':
+            self.set_base('Flying', 1.6)
+            self.play('Flying', 1.6)
+            audio.sfx('wings', 1.0)
+            audio.sfx('vx_roar', 0.8)
+            self.pfx['dust'].burst(90, d['p'] - np.array([0, self.vorax_lift - 0.3, 0]))
+            d['p'][1] += DRAGON_SCALE * self.vorax_cy['air'] - self.vorax_lift - 1.0     # centro da pose de voo
+        elif m == 'volley':
+            d['shots'] = [1.0, 1.9, 2.8] + ([3.7, 4.6] if self.enraged else [])
+        elif m == 'rain':
+            d['drops'] = [1.0 + 0.32 * i for i in range(10 if self.enraged else 7)]
+
+    def orbit_center(self):
+        """Circula entre o altar e o jogador: se o jogador fugir, o círculo vai atrás."""
+        return (self.arena + np.array([self.pos[0], 0, self.pos[2]])) / 2
+
+    def enrage(self):
+        """Metade da vida: Vorax fica FURIOSO - ataques mais rápidos, combos de garra e a chuva de meteoros."""
+        self.enraged = True
+        if self.vol_mode == 'ally':               # Vorax descarrega a fúria em Volumar (cutscene)
+            self.start_cut()
+            return
+        self.toast('Vorax está FURIOSO!', C['red'], 3)
+        audio.sfx('vx_roar_big', 1.0)
+        if self.dragon['m'] == 'stalk':
+            self.set_mode('roar')
+
+    def dragon_hit(self, p):
+        """O raio acertou? No ar, uma esfera em volta do corpo; em terra, uma cápsula do quadril até o focinho
+        (o corpo em pé é comprido): distância do ponto ao segmento."""
+        d = self.dragon
+        if not self.grounded():
+            return np.linalg.norm(p - d['p']) < 4.6
+        f = self.dragon_fwd()
+        a, b = d['p'] - f * 4.5, d['p'] + f * (self.vorax_reach - 0.5)
+        return seg_dist(p, a, b) < 3.2
+
+    def dragon_fwd(self):
+        y = math.radians(self.dragon['yaw'])
+        return np.array([math.sin(y), 0.0, math.cos(y)])
+
+    def to_player(self):
+        """(distância horizontal, ângulo entre a frente de Vorax e o jogador em graus, yaw até o jogador)."""
+        d = self.dragon
+        v = self.pos - d['p']
+        dist = math.hypot(v[0], v[2])
+        yaw = math.degrees(math.atan2(v[0], v[2]))
+        return dist, nang(yaw - d['yaw']), yaw
+
+    def away_from_player(self):
+        u = self.dragon['p'] - self.pos
+        u[1] = 0
+        return cg.normalize(u) if np.linalg.norm(u) > 1e-3 else np.array([0, 0, 1.0])
+
+    def turn_to(self, yaw, rate, dt):
+        d = self.dragon
+        turn = max(-rate * dt, min(rate * dt, nang(yaw - d['yaw'])))
+        d['yaw'] += turn
+        return turn
+
+    def fly_to(self, target, vmax, dt, accel=2.2, face=None):
+        """Voo com inércia: a velocidade desejada aponta para o alvo (limitada a vmax) e a velocidade real
+        se aproxima dela; o corpo vira para onde voa (ou para `face`) e inclina (rola) nas curvas."""
+        d = self.dragon
+        delta = target - d['p']
+        dist = float(np.linalg.norm(delta))
+        want = delta / max(dist, 1e-6) * min(vmax, dist * 1.6)
+        d['vel'] = d['vel'] + (want - d['vel']) * min(1.0, dt * accel)
+        d['p'] = d['p'] + d['vel'] * dt
+        if face is None and np.linalg.norm(d['vel'][[0, 2]]) > 1.0:
+            face = math.degrees(math.atan2(d['vel'][0], d['vel'][2]))
+        if face is not None:
+            turn = self.turn_to(face, 160, dt)
+            d['bank'] = max(-35, min(35, d['bank'] * 0.9 + turn / max(dt, 1e-3) * 0.015))
+        else:
+            d['bank'] *= 0.9
+        return dist
+
+    def walk(self, speed, dt):
+        """Anda para a frente em terra (o corpo acompanha a altura do chão em stick_ground)."""
+        d = self.dragon
+        p = d['p'] + self.dragon_fwd() * speed * dt
+        p[0] = max(WORLD[0] + 8, min(WORLD[1] - 8, p[0]))
+        p[2] = max(WORLD[2] + 8, min(WORLD[3] - 8, p[2]))
+        d['vel'] = (p - d['p']) / max(dt, 1e-6)
+        d['p'] = p
+
+    def stick_ground(self, dt):
+        d = self.dragon
+        gy = self.ground_y(d['p'][0], d['p'][2]) + self.vorax_lift
+        d['p'][1] += (gy - d['p'][1]) * min(1.0, dt * 10)
+        d['bank'] *= 0.8
+
+    def spit(self, n=1, spread=14.0, speed=15.0):
+        """Bolas de fogo da boca para o jogador; n > 1 abre um leque (giro do vetor em torno de y)."""
+        d = self.dragon
+        mouth = self.snout_world(d)
+        v = cg.normalize(self.pos + np.array([0, -0.4, 0]) - mouth) * speed
+        for i in range(n):
+            a = math.radians((i - (n - 1) / 2) * spread)
+            c, s = math.cos(a), math.sin(a)
+            self.fires.append({'p': mouth.copy(), 'v': np.array([v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]),
+                               't': 5})
+        audio.sfx('fireball', self.near_k())
+
+    def near_k(self):
+        dist = float(np.linalg.norm(self.dragon['p'] - self.pos))
+        return max(0.2, min(1.0, 1.2 - dist / 45))
+
+    def once(self, key, cond):
+        """Verdadeiro uma única vez por estado, quando cond vira verdade (marcos de tempo dos golpes)."""
+        d = self.dragon
+        if cond and key not in d['done']:
+            d['done'].add(key)
+            return True
+        return False
+
+    def breathe(self, a, b, dt, rate=750):
+        """Jato de fogo de a (boca) até b: partículas rápidas na direção a->b. Queima quem estiver perto do
+        segmento (distância ponto-segmento)."""
+        n = rate * dt
+        n = int(n) + (random.random() < n - int(n))
+        dvec = b - a
+        dist = float(np.linalg.norm(dvec))
+        self.pfx['breath'].burst(n, a, direction=dvec, speed=(dist * 1.6, dist * 2.1))
+        if seg_dist(self.pos - np.array([0, EYE_H * 0.5, 0]), a, b) < 2.2:
+            return self.hurt_player()
+        return False
+
+    def hurt_player(self, src=None, knock=0.0):
+        """Tira um coração (se não estiver invencível) e, com src, empurra o jogador para longe de src.
+        Devolve True se o jogador foi achatado (a batalha recomeça)."""
+        if self.iframes > 0 or self.state != 'battle':
+            return False
+        self.hearts -= 1
+        self.hurt = 0.5
+        self.iframes = 1.4
+        audio.sfx('hurt')
+        if src is not None and knock:
+            v = self.pos - src
+            v[1] = 0
+            n = float(np.linalg.norm(v))
+            v = v / n if n > 1e-3 else -self.forward() * np.array([1, 0, 1])
+            self.knock = v * knock / 0.25
+            self.knock_t = 0.25
+        if self.hearts > 0:
+            return False
+        self.toast('Você foi achatado! A batalha recomeça.', C['red'], 3)
+        self.hearts = 3
+        self.iframes = 2.0
+        self.knock_t = 0.0
+        self.pos = self.arena + np.array([0.0, EYE_H, 0.0])
+        self.yaw, self.pitch = 0.0, 8.0
+        self.fires = []
+        audio.get().loop('amb_fire', False)
+        self.spawn_dragon()
+        if not self.volumar_dead:
+            self.volumar_join()
+        return True
+
     def update_dragon(self, dt, paused):
         d = self.dragon
-        # relógio da animação: as que tocam uma vez só voltam ao voo quando terminam
+        # relógio da animação: as de golpe voltam à base quando terminam
         d['at'] += dt * d['speed'] * (0.3 if paused else 1.0)
-        if d['anim'] not in ('Flying', 'Death') and d['at'] >= self.vorax.dur[d['anim']]:
-            d['anim'], d['at'], d['speed'] = 'Flying', 0.0, 1.0
+        if d['anim'] not in DRAGON_LOOPS and d['anim'] not in ('Death', 'DeathGround') \
+                and d['at'] >= self.vorax.dur[d['anim']]:
+            d['anim'], d['at'], d['speed'] = d['base'], 0.0, d.get('base_speed', 1.0)
         if self.state == 'won':
             return
-        if paused:
-            dt = dt * 0.3
-        d['a'] += dt * 0.35
-        R = 22
-        old = d['p'].copy()
-        d['p'] = self.arena + np.array([R * math.sin(d['a']), 12 + 2.5 * math.sin(d['a'] * 3), -R * math.cos(d['a']) * 0.8])
-        vel = (d['p'] - old) / max(dt, 1e-6)
-        d['vel'] = vel
-        if np.linalg.norm(vel[[0, 2]]) > 1e-3:
-            ny = math.degrees(math.atan2(vel[0], vel[2]))
-            turn = nang(ny - d['yaw'])
-            d['yaw'] += turn
-            d['bank'] = max(-35, min(35, d['bank'] * 0.9 + turn / max(dt, 1e-3) * 0.15 * 0.1))
         d['flash'] = max(0, d['flash'] - dt)
-        if paused:
+        if paused:                               # diálogo aberto: só continua circulando, devagar
+            audio.get().loop('amb_fire', False)
+            if d['m'] == 'orbit':
+                dt *= 0.3
+                d['a'] += dt * 0.35
+                c = self.orbit_center()
+                self.fly_to(c + np.array([22 * math.sin(d['a']), 12, -22 * math.cos(d['a']) * 0.8]), 16, dt)
             return
-        dist = float(np.linalg.norm(d['p'] - self.pos))
-        near = max(0.2, min(1.0, 1.2 - dist / 45))
-        d['wing_t'] = d.get('wing_t', 1.0) - dt
-        if d['wing_t'] <= 0:
-            audio.sfx(random.choice(('wings', 'wings2')), near)
-            d['wing_t'] = random.uniform(1.6, 2.4)
-        d['roar_t'] = d.get('roar_t', 8.0) - dt
-        if d['roar_t'] <= 0:
-            audio.sfx('roar', near)
-            d['roar_t'] = random.uniform(7, 12)
-        d['fire_t'] -= dt
-        if d['fire_t'] <= 0:
-            d['fire_t'] = max(1.2, 2.6 - 0.12 * (d['max'] - d['hp']))
-            self.play('Attack', 1.5)
-            d['spit'] = 0.55 * self.vorax.dur['Attack'] / 1.5      # cospe no meio do bote, com a boca aberta
-            if random.random() < 0.35:
-                audio.sfx('growl', near)
+        if d.get('stun', 0) > 0:                  # Prisão de Runas de Volumar: parado, só se debate
+            d['stun'] -= dt
+            d['vel'] = np.zeros(3)
+            d['spit'] = 0
+            if self.grounded():
+                self.stick_ground(dt)
+            audio.get().loop('amb_fire', False)
+            if random.random() < 0.05:
+                d['flash'] = 0.1
+            return
+        d['mt'] += dt
+        m, t = d['m'], d['mt']
+        k = 0.75 if self.enraged else 1.0
+        near = self.near_k()
+        fire_on = False
+        # sons de fundo: bater de asas (no ar) e rugidos
+        if not self.grounded():
+            d['wing_t'] = d.get('wing_t', 1.0) - dt
+            if d['wing_t'] <= 0:
+                audio.sfx(random.choice(('wings', 'wings2')), near)
+                d['wing_t'] = random.uniform(1.6, 2.4)
+        d['roar_t'] = d.get('roar_t', 6.0) - dt
+        if d['roar_t'] <= 0:                     # vozes de fundo: rugidos e rosnados variados
+            audio.sfx(random.choice(('roar', 'vx_roar', 'vx_growl', 'vx_growl', 'growl')), near)
+            d['roar_t'] = random.uniform(4, 8)
+
+        # ---------------------------------------------------------------- no ar
+        if m == 'orbit':
+            d['a'] += dt * 0.35
+            c = self.orbit_center()
+            self.fly_to(c + np.array([22 * math.sin(d['a']), 12 + 2.5 * math.sin(d['a'] * 3),
+                                      -22 * math.cos(d['a']) * 0.8]), 16, dt)
+            d['fire_t'] -= dt
+            if d['fire_t'] <= 0:
+                d['fire_t'] = max(1.2, 2.6 - 0.12 * (d['max'] - d['hp']))
+                self.play('Attack', 1.5)
+                d['spit'] = 0.55 * self.vorax.dur['Attack'] / 1.5      # cospe no meio do bote, com a boca aberta
+                d['spit_n'] = 1
+                if random.random() < 0.5:
+                    audio.sfx(random.choice(('growl', 'vx_growl')), near)
+            if t > d['dur'] and d['anim'] != 'Attack':
+                d['air_n'] += 1
+                if d['air_n'] > random.choice((2, 3)):         # depois de uns ataques aéreos, desce para lutar
+                    d['air_n'] = 0
+                    self.set_mode('land')
+                else:
+                    opts = ['volley', 'strafe'] + (['rain'] if self.enraged else [])
+                    opts = [o for o in opts if o != d.get('last_air')] or opts
+                    d['last_air'] = random.choice(opts)
+                    self.set_mode(d['last_air'])
+        elif m == 'volley':
+            dist, ang, yaw = self.to_player()
+            self.fly_to(self.pos + self.away_from_player() * 20 + np.array([0, 10, 0]), 14, dt, face=yaw)
+            for i, st in enumerate(d['shots']):
+                if self.once(i, t >= st):
+                    self.play('Attack', 1.7)
+                    d['spit'] = 0.55 * self.vorax.dur['Attack'] / 1.7
+                    d['spit_n'] = 5 if self.enraged else 3
+                    audio.sfx('vx_attack', near)
+            if t > d['shots'][-1] + 1.2:
+                self.set_mode('orbit')
+        elif m == 'strafe':
+            u = d['u']
+            yaw = math.degrees(math.atan2(u[0], u[2]))
+            if d['phase'] == 'go':                   # vai até o começo da reta, do outro lado do jogador
+                start = d['s0'] + np.array([0, 10, 0])
+                close = np.linalg.norm(start - d['p']) < 12
+                if self.fly_to(start, 26, dt, face=yaw if close else None) < 4 or t > 4.0:
+                    d['phase'], d['mt'] = 'run', 0.0
+                    self.play('FlyBreath', self.vorax.dur['FlyBreath'] / 3.2)
+                    audio.sfx('vx_roar_big', near)
+            else:                                    # passa por cima do jogador soprando fogo no chão
+                d['s'] += 21 * dt
+                s = d['s']
+                gp = d['s0'] + u * s
+                target = np.array([gp[0], self.ground_y(gp[0], gp[2]) + 10 - 4 * math.sin(math.pi * min(1, s / 68)),
+                                   gp[2]])
+                d['vel'] = (target - d['p']) / max(dt, 1e-6)
+                d['p'] = target
+                self.turn_to(yaw, 200, dt)
+                d['bank'] *= 0.9
+                if 10 < s < 58 and d['anim'] == 'FlyBreath':
+                    fire_on = True
+                    mouth = self.snout_world(d)
+                    hit = d['p'] + u * 7
+                    hit[1] = self.ground_y(hit[0], hit[2]) + 0.3
+                    if s - d['burn_s'] > 5.0:          # focos com vãos entre eles: dá para cruzar a linha
+                        d['burn_s'] = s
+                        self.burns.append({'p': hit - np.array([0, 0.3, 0]), 't': 2.6, 'max': 2.6, 'r': 1.7})
+                    if self.breathe(mouth, hit, dt):
+                        return
+                if s >= 68:
+                    self.set_mode('orbit')
+        elif m == 'rain':
+            dist, ang, yaw = self.to_player()
+            self.fly_to(self.pos + self.away_from_player() * 14 + np.array([0, 17, 0]), 16, dt, face=yaw)
+            if self.once('roar', t > 0.6):
+                self.play('Attack', 1.0)
+                audio.sfx('vx_roar_big', 1.0)
+            for i, st in enumerate(d['drops']):
+                if self.once(i, t >= st):
+                    tp = self.pos.copy()
+                    if i > 0:                        # o primeiro cai em cima do jogador; os outros, em volta
+                        tp += np.array([random.uniform(-8, 8), 0, random.uniform(-8, 8)])
+                    gy = self.ground_y(tp[0], tp[2])
+                    self.warns.append({'p': np.array([tp[0], gy, tp[2]]), 't': 1.3, 'max': 1.3})
+                    audio.sfx('whoosh', 0.35)
+                    self.fires.append({'p': np.array([tp[0], gy + 35.1, tp[2]]), 'v': np.array([0, -27.0, 0]),
+                                       't': 3, 'splash': 2.8})
+            if t > d['drops'][-1] + 1.6:
+                self.set_mode('orbit')
+        elif m == 'land':
+            dist, ang, yaw = self.to_player()
+            L = d['L']
+            gy = self.ground_y(L[0], L[2])
+            if d['phase'] == 'go':
+                if self.fly_to(np.array([L[0], gy + 11, L[2]]), 22, dt) < 3 or t > 4.5:
+                    d['phase'], d['mt'] = 'down', 0.0
+                    self.set_base('Flying', 1.5)
+                    audio.sfx('wings', 1.0)
+            else:                                    # desce batendo as asas, de frente para o jogador
+                self.turn_to(yaw, 120, dt)
+                d['vel'] = np.array([0, -8.0, 0])
+                d['p'][0] += (L[0] - d['p'][0]) * min(1, dt * 3)
+                d['p'][2] += (L[2] - d['p'][2]) * min(1, dt * 3)
+                d['p'][1] -= 8.0 * dt
+                d['bank'] *= 0.9
+                if d['p'][1] <= gy + DRAGON_SCALE * self.vorax_cy['air'] - 0.3:      # a asa toca o chão: pousa
+                    self.set_base('Idle')
+                    self.play('Idle')
+                    d['p'][1] = gy + self.vorax_lift + 1.0
+                    feet = np.array([d['p'][0], gy + 0.3, d['p'][2]])
+                    self.pfx['dust'].burst(160, feet)
+                    audio.sfx('thud', 1.0)
+                    audio.sfx('vx_stomp', 1.0)
+                    audio.sfx('vx_boom', 0.6)
+                    audio.sfx('stones', 0.6)
+                    d['ground_t'], d['ground_n'], d['acd'] = 0.0, 0, 1.0
+                    self.set_mode('roar')
+                    # onda de choque do pouso: quem estiver muito perto leva dano e é empurrado
+                    if math.hypot(self.pos[0] - feet[0], self.pos[2] - feet[2]) < 8.5 and self.hurt_player(feet, 7.0):
+                        return
+        # ------------------------------------------------------------- em terra
+        elif m == 'roar':
+            self.stick_ground(dt)
+            dist, ang, yaw = self.to_player()
+            self.turn_to(yaw, 60, dt)
+            if t > self.vorax.dur['Roar']:
+                self.set_mode('stalk')
+        elif m == 'stalk':
+            self.stick_ground(dt)
+            d['ground_t'] += dt
+            d['acd'] -= dt
+            dist, ang, yaw = self.to_player()
+            if d['ground_t'] > 15 * k or d['ground_n'] >= (5 if self.enraged else 4):
+                self.set_mode('takeoff')
+            elif d['acd'] <= 0 and dist < 10.5 and abs(ang) < 45:
+                self.set_mode('claw')
+            elif d['acd'] <= 0 and dist < 11.5 and abs(ang) > 105:
+                self.set_mode('tail')
+            elif d['acd'] <= 0 and t > d.get('breath_ok', 0) and 12 < dist < 26 and abs(ang) < 25                     and random.random() < 1.5 * dt:
+                self.set_mode('breath')
+            else:
+                self.turn_to(yaw, 110 if self.enraged else 90, dt)
+                if dist > 8.5 and abs(ang) < 70:
+                    run = dist > 13                  # corre atrás de quem foge (mais rápido que andar)
+                    ref = 12.0 if run else 5.5
+                    sp = ref * (1.15 if self.enraged else 1.0)
+                    self.walk(sp, dt)
+                    self.set_base('Run' if run else 'Walk', sp / ref)
+                    d['step_t'] = d.get('step_t', 0.0) - dt
+                    if d['step_t'] <= 0:
+                        audio.sfx('vx_stomp', 0.4 * near)
+                        d['step_t'] = 0.3 if run else 0.55
+                else:
+                    d['vel'] = np.zeros(3)
+                    self.set_base('Idle')
+        elif m in ('claw', 'tail', 'breath'):
+            self.stick_ground(dt)
+            dist, ang, yaw = self.to_player()
+            anim = {'claw': 'Claw', 'tail': 'Tail', 'breath': 'Breath'}[m]
+            u = t * (1.15 if m == 'claw' and self.enraged else 1.0) / self.vorax.dur[anim]   # fração do golpe
+            if m == 'claw':
+                self.turn_to(yaw, 70 if u < 0.4 else 0, dt)
+                if 0.3 < u < 0.6 and dist > 6:                        # avança no bote
+                    self.walk(7.0, dt)
+                if self.once('swish', u > 0.48):
+                    audio.sfx('whoosh', 1.0)
+                    audio.sfx('vx_slash', 0.9)
+                if self.once('hit', u > 0.58):
+                    rel = self.pos - d['p']
+                    f = self.dragon_fwd()
+                    along = rel[0] * f[0] + rel[2] * f[2]
+                    lat = abs(rel[0] * f[2] - rel[2] * f[0])
+                    if 0 < along < self.vorax_reach + 4.5 and lat < 5.0:
+                        audio.sfx('vx_hit', 1.0)
+                        audio.sfx('crunch', 0.7)
+                        if self.hurt_player(d['p'], 6.0):
+                            return
+            elif m == 'tail':
+                if self.once('swish', u > 0.38):
+                    audio.sfx('whoosh', 1.0)
+                if self.once('hit', u > 0.5) and dist < 12.5 and abs(ang) > 75:
+                    audio.sfx('vx_hit', 1.0)
+                    audio.sfx('thud', 0.6)
+                    if self.hurt_player(d['p'], 7.0):
+                        return
+            else:   # sopro: puxa o ar e solta um jato que varre devagar atrás do jogador
+                self.turn_to(yaw, 70 if u < 0.3 else (42 if self.enraged else 32), dt)
+                if self.once('fire', u > 0.3):
+                    audio.sfx('fireball', 1.0)
+                    audio.sfx('vx_roar', 0.9)
+                if 0.3 < u < 0.9 and d['anim'] == 'Breath':
+                    fire_on = True
+                    mouth = self.snout_world(d)
+                    hit = mouth + self.dragon_fwd() * 19
+                    hit[1] = self.ground_y(hit[0], hit[2]) + 0.3
+                    d['burn_t'] -= dt
+                    if d['burn_t'] <= 0:
+                        d['burn_t'] = 0.45
+                        mid = mouth + (hit - mouth) * random.uniform(0.6, 1.0)
+                        self.burns.append({'p': np.array([mid[0], self.ground_y(mid[0], mid[2]), mid[2]]),
+                                           't': 2.6, 'max': 2.6, 'r': 1.7})
+                    if self.breathe(mouth, hit, dt):
+                        return
+            if u >= 1.0:
+                d['ground_n'] += 1
+                d['acd'] = random.uniform(0.5, 1.1) * k
+                if m == 'claw' and self.enraged and not d.get('combo') and dist < 11:   # furioso: segundo golpe
+                    self.set_mode('claw', combo=True)
+                else:
+                    d['combo'] = False
+                    self.set_mode('stalk', breath_ok=random.uniform(2.5, 4.0) if m == 'breath' else 0)
+        elif m == 'takeoff':
+            gy = self.ground_y(d['p'][0], d['p'][2])
+            d['vel'] = np.array([0, 3.0 + 6.0 * min(1.0, t), 0])
+            d['p'] = d['p'] + d['vel'] * dt
+            if d['p'][1] >= gy + 12:
+                self.set_mode('orbit')
+        # cuspida agendada (no meio do bote do Attack, com a boca aberta)
         if d.get('spit', 0) > 0:
             d['spit'] -= dt
             if d['spit'] <= 0 and d['anim'] == 'Attack':
-                mouth = self.snout_world(d)
-                target = self.pos + np.array([0, -0.4, 0])
-                v = cg.normalize(target - mouth) * 15
-                self.fires.append({'p': mouth, 'v': v, 't': 5})
-                audio.sfx('fireball', near)
+                self.spit(d.get('spit_n', 1))
+        # alertas da chuva de meteoros
+        for w in self.warns:
+            w['t'] -= dt
+        self.warns = [w for w in self.warns if w['t'] > 0]
+        audio.get().loop('amb_fire', fire_on, 0.9)
+
+    # ================================================================ VOLUMAR (aliado animado)
+    # Volumar é o Wizard do pacote RPG Characters (Quaternius) com esqueleto e animações (Idle, Walk, Run,
+    # Spell1, Spell2, Death...), convertido por tools/bake_gltf.py como Vorax. Na batalha ele acompanha o
+    # jogador, lança magias em Vorax e cura o jogador; na fúria de Vorax ele é morto (cutscene) e, depois do
+    # selamento, volta como espírito.
+    def side_vec(self):
+        y = math.radians(self.yaw)
+        return np.array([-math.cos(y), 0.0, math.sin(y)])         # direita da câmera
+
+    def fwd_flat(self):
+        y = math.radians(self.yaw)
+        return np.array([math.sin(y), 0.0, math.cos(y)])
+
+    def volumar_join(self):
+        """Volumar se teletransporta para o lado do jogador e entra na luta."""
+        self.vol_mode = 'ally'
+        self.volumar_pos = self.pos + self.side_vec() * 5.0
+        self.volumar_pos[1] = 0.0
+        self.wz.update({'anim': 'Idle', 'at': 0.0, 'speed': 1.0, 'base': 'Idle', 'cast_t': 3.0, 'heal_cd': 6.0,
+                        'orb': 0.0, 'heal_at': 0.0})
+        self.vbolts = []
+        self.pfx['magic'].burst(160, self.volumar_pos + np.array([0, 1.2, 0]))
+        audio.sfx('portal_whoosh')
+
+    def wz_play(self, anim, speed=1.0):
+        w = self.wz
+        if w['anim'] == 'Death':
+            return
+        w['anim'], w['at'], w['speed'] = anim, 0.0, speed
+        if anim == 'Death':
+            w['base'] = 'Death'
+
+    def wz_base(self, anim):
+        w = self.wz
+        w['base'] = anim
+        if w['anim'] in ('Idle', 'Walk', 'Run') and w['anim'] != anim:
+            w['anim'], w['at'], w['speed'] = anim, 0.0, 1.0
+
+    def wz_face(self, target, dt, rate=360):
+        v = target - self.volumar_pos
+        if math.hypot(v[0], v[2]) > 1e-3:
+            yaw = math.degrees(math.atan2(v[0], v[2]))
+            w = self.wz
+            w['yaw'] += max(-rate * dt, min(rate * dt, nang(yaw - w['yaw'])))
+
+    def staff_tip(self):
+        y = math.radians(self.wz['yaw'])
+        return self.volumar_pos + np.array([math.sin(y) * 0.7, self.ground_y(*self.volumar_pos[[0, 2]]) + 1.9,
+                                            math.cos(y) * 0.7])
+
+    def update_volumar(self, dt, paused):
+        w = self.wz
+        w['at'] += dt * w['speed'] * (0.3 if paused else 1.0)
+        if w['anim'] not in ('Idle', 'Walk', 'Run', 'Death') and w['at'] >= self.wiz_anim.dur[w['anim']]:
+            w['anim'], w['at'], w['speed'] = w['base'], 0.0, 1.0
+        if paused:
+            return
+        m = self.vol_mode
+        if m == 'ally' and self.dragon is not None and self.state == 'battle' and self.cut is None:
+            d = self.dragon
+            target = self.pos + self.side_vec() * 5.0 - self.fwd_flat() * 1.5
+            delta = target - self.volumar_pos
+            delta[1] = 0
+            dist = float(np.linalg.norm(delta))
+            busy = w['anim'] in ('Spell1', 'Spell2', 'Staff_Attack')
+            if dist > 1.2 and not busy:
+                sp = 10.0 if dist > 5 else 4.5
+                new = self.volumar_pos + delta / dist * min(sp * dt, dist)
+                new[0] = max(WORLD[0], min(WORLD[1], new[0]))
+                new[2] = max(WORLD[2], min(WORLD[3], new[2]))
+                if not self.collide(new):
+                    self.volumar_pos = new
+                self.wz_base('Run' if sp > 5 else 'Walk')
+                self.wz_face(target, dt)
+            else:
+                self.wz_base('Idle')
+                self.wz_face(d['p'], dt)
+            w['cast_t'] -= dt
+            w['heal_cd'] -= dt
+            if not busy and self.hearts < 3 and w['heal_cd'] <= 0:       # cura: ergue o cajado
+                self.wz_play('Spell1')
+                w['heal_at'], w['heal_cd'] = 0.6, 16.0
+            elif not busy and w['cast_t'] <= 0:                           # ataque: uma das seis magias
+                self.cast_spell()
+                w['cast_t'] = random.uniform(3.0, 4.5)
+            if w.get('heal_at', 0) > 0:
+                w['heal_at'] -= dt
+                if w['heal_at'] <= 0 and self.hearts < 3:
+                    self.hearts += 1
+                    self.pfx['magic'].burst(90, self.pos - np.array([0, 0.6, 0]))
+                    audio.sfx('sp_heal', 1.0)
+                    audio.sfx('powerup', 0.4)
+                    self.toast('Volumar curou você! +1 coração', C['green'], 2.5)
+        elif m == 'spirit':
+            if self.state == 'restore' and self.ritual is None:               # o espírito acompanha o jogador
+                target = self.pos + self.side_vec() * 3.5 + self.fwd_flat() * 2.0
+                delta = target - self.volumar_pos
+                delta[1] = 0
+                if np.linalg.norm(delta) > 5.0:
+                    self.volumar_pos = self.volumar_pos + delta * min(1.0, dt * 1.5)
+            self.wz_face(self.pos, dt, 180)
+            if random.random() < 0.3:
+                self.pfx['magic'].burst(1, self.volumar_pos + np.array([random.uniform(-0.5, 0.5), 1.0,
+                                                                        random.uniform(-0.5, 0.5)]), speed=(0.3, 1.0))
+        elif m == 'idle':
+            self.wz_face(self.pos, dt, 180)
+        # magias e seus projéteis
+        self.update_spells(dt)
+        d = self.dragon
+        for vb in self.vbolts:
+            if vb.get('home') and d is not None:      # míssil: a velocidade gira aos poucos para o alvo
+                want = cg.normalize(d['p'] - vb['p']) * 30.0
+                vb['v'] = vb['v'] + (want - vb['v']) * min(1.0, dt * 3.5)
+            vb['p'] = vb['p'] + vb['v'] * dt
+            vb['t'] -= dt
+            self.pfx['arc_violet'].burst(1, vb['p'], speed=(0.2, 0.8))
+            if d is not None and self.state == 'battle' and self.dragon_hit(vb['p']):
+                vb['t'] = 0
+                self.pfx['arc_violet'].burst(30, vb['p'])
+                audio.sfx('sp_hit', 0.4)
+                if 'sp' in vb:
+                    self.spell_hit(vb['sp'], vb['p'])
+        self.vbolts = [vb for vb in self.vbolts if vb['t'] > 0 and vb['p'][1] > 0]
+
+    # ---------------------------------------------------------------- magias de Volumar
+    # Seis magias, cada uma com um círculo mágico (decal) e um efeito de partículas próprio:
+    #   'orb'     Esfera Arcana     - uma esfera mirando à frente do alvo (Spell2)
+    #   'homing'  Mísseis Arcanos   - quatro esferas que sobem e fazem curva até Vorax (Staff_Attack)
+    #   'pillar'  Pilar de Luz      - círculo dourado sob Vorax; um feixe vertical sobe dele (Spell1)
+    #   'cannon'  Canhão Arcano     - círculo azul aos pés de Volumar; um raio contínuo do cajado (Spell1)
+    #   'rain'    Chuva de Estrelas - círculo roxo no céu, acima de Vorax, despejando estrelas (Spell1)
+    #   'prison'  Prisão de Runas   - círculo laranja e correntes de luz: Vorax fica PRESO por 2 s (Spell2)
+    # Cada magia tira no máximo 1 de vida (o primeiro acerto); a prisão não fere, só imobiliza.
+    SPELLS = {'orb': ('Spell2', 1.0), 'homing': ('Staff_Attack', 0.8), 'pillar': ('Spell1', 1.0),
+              'cannon': ('Spell1', 0.8), 'rain': ('Spell1', 1.0), 'prison': ('Spell2', 0.9)}
+    SPELL_NAMES = {'orb': 'Esfera Arcana', 'homing': 'Mísseis Arcanos', 'pillar': 'Pilar de Luz',
+                   'cannon': 'Canhão Arcano', 'rain': 'Chuva de Estrelas', 'prison': 'Prisão de Runas'}
+
+    def cast_spell(self, kind=None, visual=False):
+        """Volumar começa uma magia (kind=None sorteia uma diferente da anterior). visual=True: só o efeito
+        (na cutscene), sem dano."""
+        if kind is None:
+            opts = [k for k in self.SPELLS if k != self.wz.get('last_spell')]
+            kind = random.choice(opts)
+        self.wz['last_spell'] = kind
+        anim, sp = self.SPELLS[kind]
+        self.wz_play(anim, sp * (1.6 if visual else 1.0))
+        d = self.dragon
+        tgt = d['p'].copy() if d is not None else self.volumar_pos + np.array([0, 3.0, 8.0])
+        gy = self.ground_y(tgt[0], tgt[2])
+        self.vspells.append({'k': kind, 't': 0.0, 'dealt': False, 'visual': visual, 'done': set(),
+                             'c': np.array([tgt[0], gy, tgt[2]]), 'sky': tgt + np.array([0, 11.0, 0]), 'tgt': tgt})
+        audio.sfx('sp_cast', 0.55 if visual else 0.8)
+        if kind in ('pillar', 'rain', 'prison', 'cannon'):
+            audio.sfx('sp_charge', 0.45 if visual else 0.7)
+        if not visual and kind != 'orb':
+            self.toast(f'Volumar: {self.SPELL_NAMES[kind]}!', (200, 150, 255), 1.6)
+
+    def spell_hit(self, sp, pos):
+        """Primeiro acerto de uma magia: tira 1 de vida de Vorax (se for valendo)."""
+        if sp['dealt'] or sp['visual'] or self.cut is not None or self.dragon is None or self.state != 'battle':
+            return
+        sp['dealt'] = True
+        self.pfx['arc_violet'].burst(80, pos)
+        audio.sfx('sp_hit', 0.9)
+        self.damage_dragon()
+
+    def update_spells(self, dt):
+        d = self.dragon
+        live = d is not None and self.state == 'battle'
+        for sp in self.vspells:
+            sp['t'] += dt
+            t, k = sp['t'], sp['k']
+            if live:
+                sp['tgt'] = d['p'].copy()
+            tgt = sp['tgt']
+            once = lambda key, cond: (cond and key not in sp['done'] and (sp['done'].add(key) or True))
+            if k == 'orb':
+                if once('fire', t >= 0.5):
+                    tip = self.staff_tip()
+                    dist = float(np.linalg.norm(tgt - tip))
+                    aim = tgt + (d.get('vel', np.zeros(3)) if live else 0) * (dist / 30.0)   # mira na frente do alvo
+                    self.vbolts.append({'p': tip, 'v': cg.normalize(aim - tip) * 30.0, 't': 2.5, 'sp': sp})
+                sp['end'] = 0.6
+            elif k == 'homing':
+                for i, tt in enumerate((0.3, 0.42, 0.54, 0.66)):
+                    if once(i, t >= tt):
+                        y = math.radians(self.wz['yaw'] + (-70, 70, -35, 35)[i])
+                        v = np.array([math.sin(y) * 9, 14.0, math.cos(y) * 9])
+                        self.vbolts.append({'p': self.staff_tip(), 'v': v, 't': 3.0, 'sp': sp, 'home': True})
+                        audio.sfx('sp_missile', 0.55)
+                sp['end'] = 0.8
+            elif k == 'pillar':
+                if t < 0.7:                                   # o círculo persegue Vorax e então trava
+                    gy = self.ground_y(tgt[0], tgt[2])
+                    sp['c'] += (np.array([tgt[0], gy, tgt[2]]) - sp['c']) * min(1.0, dt * 6)
+                if once('boom', t >= 0.9):
+                    audio.sfx('sp_pillar', 1.0)
+                    audio.sfx('magic_chime', 0.5)
+                    if live and math.hypot(d['p'][0] - sp['c'][0], d['p'][2] - sp['c'][2]) < 5.5:
+                        self.spell_hit(sp, d['p'])
+                if 0.9 <= t < 1.7:
+                    for _ in range(3):
+                        a, rr = random.uniform(0, 2 * math.pi), random.uniform(0, 2.2)
+                        self.pfx['arc_gold'].burst(8, sp['c'] + np.array([rr * math.cos(a), 0.2, rr * math.sin(a)]),
+                                                   direction=(0, 1, 0), speed=(25.0, 42.0), spread=0.05)
+                sp['end'] = 1.9
+            elif k == 'cannon':
+                tip = self.staff_tip()
+                sp['c'] = self.volumar_pos + np.array([0, self.ground_y(*self.volumar_pos[[0, 2]]), 0])
+                if t < 0.85:
+                    sp['aim'] = tgt.copy()                    # mira travada quando dispara
+                    q = tip + cg.normalize(np.random.normal(0, 1, 3)) * random.uniform(1.0, 2.0)
+                    self.pfx['arc_blue'].burst(2, q, direction=tip - q, speed=(2.0, 4.0))
+                if once('fire', t >= 0.85):
+                    audio.sfx('sp_beam', 1.0)
+                if 0.85 <= t < 1.7:
+                    end = sp['aim']
+                    dist = float(np.linalg.norm(end - tip))
+                    self.pfx['arc_blue'].burst(int(900 * dt) + 1, tip, direction=end - tip, speed=(dist * 2.0, dist * 2.6),
+                                               spread=0.03)
+                    if live and seg_dist(d['p'], tip, end) < 4.5:
+                        self.spell_hit(sp, d['p'])
+                sp['end'] = 1.9
+            elif k == 'rain':
+                sp['sky'] += (tgt + np.array([0, 11.0, 0]) - sp['sky']) * min(1.0, dt * 2.0)
+                if 0.6 <= t < 2.4:
+                    sp['acc'] = sp.get('acc', 0.0) + dt
+                    while sp['acc'] > 0.08:
+                        sp['acc'] -= 0.08
+                        a, rr = random.uniform(0, 2 * math.pi), random.uniform(0, 5.0)
+                        p0 = sp['sky'] + np.array([rr * math.cos(a), -0.3, rr * math.sin(a)])
+                        self.vbolts.append({'p': p0, 'v': cg.normalize(tgt - p0 + np.array([0, -4, 0])) * 30.0,
+                                            't': 1.2, 'sp': sp, 'star': True})
+                        audio.sfx('sp_star', 0.4)
+                sp['end'] = 2.8
+            elif k == 'prison':
+                if once('bind', t >= 0.6):
+                    audio.sfx('sp_prison', 1.0)
+                    audio.sfx('chain', 0.9)
+                    audio.sfx('lock', 0.7)
+                    if live and not sp['visual'] and self.cut is None:
+                        d['stun'] = 2.2
+                        audio.sfx('vx_grunt', 1.0)
+                        self.pfx['arc_gold'].burst(60, d['p'])
+                sp['end'] = 2.8
+        self.vspells = [sp for sp in self.vspells if sp['t'] < sp.get('end', 3.0)]
+
+    def spell_circle(self, r, center, rad, col, t, speed=40.0, light=1.2):
+        """Círculo mágico deitado (decal aditivo) girando: eixos U e V girados por ângulo = speed·t."""
+        if rad < 0.1:
+            return
+        ang = math.radians(t * speed)
+        ca, sa = math.cos(ang), math.sin(ang)
+        U = np.array([ca, 0.0, sa]) * 2 * rad
+        Vv = np.array([-sa, 0.0, ca]) * 2 * rad
+        r.decal(center - (U + Vv) / 2, U, Vv, self.circle_tex[col][3], layer=1.0, light=light, glow=True,
+                depth_bias=0.08)
+
+    def draw_spells(self, r):
+        def grow(t, a=0.0, b=0.35):
+            x = min(1.0, max(0.0, (t - a) / (b - a)))
+            return x * x * (3 - 2 * x)
+        for sp in self.vspells:
+            t, k = sp['t'], sp['k']
+            fade = 1.0 - grow(t, sp.get('end', 3.0) - 0.3, sp.get('end', 3.0))
+            if k == 'pillar':
+                c = sp['c'] + np.array([0, 0.12, 0])
+                self.spell_circle(r, c, 4.5 * grow(t), 'luz', self.t, 70, 1.4 * fade)
+                self.spell_circle(r, c + np.array([0, 0.05, 0]), 2.4 * grow(t, 0.2, 0.6), 'luz', self.t, -110, 1.2 * fade)
+                if 0.9 <= t < 1.7:
+                    top = c + np.array([0, 45.0, 0])
+                    r.line(c, top, (255, 220, 120), 14)
+                    r.line(c, top, (255, 255, 235), 5)
+                    for h in range(0, 40, 6):
+                        r.sphere(c + np.array([0, h + (self.t * 30) % 6, 0]), 1.0, (255, 230, 150))
+            elif k == 'cannon':
+                c = sp['c'] + np.array([0, 0.12, 0])
+                self.spell_circle(r, c, 2.6 * grow(t), 'agua', self.t, 90, 1.4 * fade)
+                self.spell_circle(r, c + np.array([0, 1.2, 0]), 1.6 * grow(t, 0.2, 0.6), 'agua', self.t, -120, 1.2 * fade)
+                tip = self.staff_tip()
+                if t < 0.85:
+                    r.sphere(tip, 0.2 + 0.5 * grow(t, 0.0, 0.85), (170, 230, 255), layer=1.02)
+                elif t < 1.7:
+                    r.line(tip, sp['aim'], (120, 210, 255), 10)
+                    r.line(tip, sp['aim'], (235, 250, 255), 4)
+                    r.sphere(tip, 0.7, (200, 240, 255), layer=1.02)
+            elif k == 'rain':
+                self.spell_circle(r, sp['sky'], 6.0 * grow(t, 0.0, 0.5), 'forma', self.t, 50, 1.5 * fade)
+                self.spell_circle(r, sp['sky'] + np.array([0, -0.1, 0]), 3.5 * grow(t, 0.2, 0.7), 'forma', self.t,
+                                  -80, 1.3 * fade)
+            elif k == 'prison':
+                c = sp['tgt']
+                gy = self.ground_y(c[0], c[2])
+                base = np.array([c[0], max(gy + 0.12, c[1] - 3.0), c[2]])
+                self.spell_circle(r, base, 7.0 * grow(t, 0.0, 0.6), 'selo', self.t, 60, 1.4 * fade)
+                if t >= 0.4:                                  # runas em órbita, ligadas a Vorax por correntes de luz
+                    rad = 7.0 - 2.5 * grow(t, 0.4, 0.7)
+                    for i in range(6):
+                        a = self.t * 2.4 + i * math.pi / 3
+                        q = np.array([c[0] + rad * math.cos(a), c[1] + 1.5 * math.sin(a * 2), c[2] + rad * math.sin(a)])
+                        r.sphere(q, 0.45, (255, 200, 90))
+                        if t >= 0.6 and fade > 0.3:
+                            r.line(q, c, (255, 190, 80), 3)
+        for vb in self.vbolts:
+            if vb.get('star'):
+                r.sphere(vb['p'], 0.3, (240, 200, 255))
+            elif vb.get('home'):
+                r.sphere(vb['p'], 0.32, (190, 120, 255))
+            else:
+                r.sphere(vb['p'], 0.35, (210, 150, 255))
+
+    def draw_volumar(self, r, eye):
+        """Pose da animação esquelética de Volumar; o chapéu (modelo separado) acompanha o vértice do topo da
+        cabeça: M_chapéu = M_mago · T(cabeça - h) · S · Rx. O espírito é desenhado sem iluminação, em tons claros,
+        flutuando (parece emitir luz)."""
+        w = self.wz
+        spirit = self.vol_mode == 'spirit'
+        x, z = self.volumar_pos[0], self.volumar_pos[2]
+        gy = self.ground_y(x, z) + (0.45 + 0.2 * math.sin(self.t * 2) if spirit else 0.0)
+        M = cg.T3(x, gy, z) @ cg.Ry(w['yaw']) @ cg.S3(WIZ_SCALE, WIZ_SCALE, WIZ_SCALE)
+        loop = w['anim'] != 'Death'
+        v, faces, cols = self.wiz_anim.pose(self.wiz_lv, w['anim'], w['at'], loop=loop)
+        if spirit:
+            cols = self.wiz_spirit_cols[self.wiz_lv]
+        zb = float(np.linalg.norm(self.volumar_pos - eye)) < ZBUF_DIST[self.hq]
+        if zb:
+            r.zbuffer_begin()
+        r.mesh(v, faces, M, (200, 200, 200), colors=cols, cull=True, light=not spirit)
+        hv = self.wiz_anim.pose('hi', w['anim'], w['at'], loop=loop)[0][self.wiz_head]
+        tilt = 0.0
+        if w['anim'] == 'Death':                  # o chapéu tomba junto com a cabeça
+            tilt = -80.0 * min(1.0, w['at'] / self.wiz_anim.dur['Death'])
+        hm = self.full(self.hat)
+        hcols = hm.cols
+        if spirit:
+            hcols = [(int(c[0] * 0.3 + 150), int(c[1] * 0.3 + 200), int(c[2] * 0.2 + 225)) for c in hm.cols]
+        r.mesh(hm.verts, hm.faces, M @ cg.T3(hv[0], hv[1] - WIZ_HAT_Y, hv[2]) @ cg.S3(1 / 2.4, 1 / 2.4, 1 / 2.4)
+               @ cg.Rx(-10 + tilt) @ cg.S3(0.9, 0.95, 0.9), (120, 60, 180), colors=hcols, light=not spirit)
+        if zb:
+            r.zbuffer_end()
+        if self.vol_mode != 'dead':
+            for k in range(3):
+                a = self.t * 2 + k * 2.09
+                sp = np.array([x, gy, z]) + np.array([1.1 * math.cos(a), 1.6 + 0.4 * math.sin(self.t * 3 + k),
+                                                      1.1 * math.sin(a)])
+                r.sphere(sp, 0.09, (200, 140, 255))
+
+    def damage_dragon(self, n=1):
+        """Um acerto em Vorax (raio do jogador ou magia de Volumar)."""
+        d = self.dragon
+        d['hp'] -= n
+        audio.sfx('dragon_hurt', 0.8)
+        if random.random() < 0.5:
+            audio.sfx('vx_grunt', 0.7)
+        d['flash'] = 0.25
+        a = d['anim']                             # só reage quando não está no meio de um golpe
+        if a in ('Flying', 'Attack'):
+            self.play('Hit')
+        elif a in ('Idle', 'Walk', 'Run'):
+            self.play('HitGround')
+        if d['hp'] <= 0:
+            self.play('DeathGround' if self.grounded() else 'Death', 0.9)
+            self.state = 'won'
+            self.dragon_dead = 0.01
+            self.burns, self.warns, self.vbolts = [], [], []
+            audio.get().loop('amb_fire', False)
+            audio.sfx('dragon_die')
+            audio.sfx('vx_die', 1.0)
+            audio.sfx('vx_boom', 0.8)
+        elif d['hp'] <= d['max'] // 2 and not self.enraged:
+            self.enrage()
+
+    # ---------------------------------------------------------------- cutscene: a fúria de Vorax
+    # Roteiro (segundos do relógio da cutscene; os diálogos congelam o relógio):
+    #   0.0  Vorax é derrubado (cai no chão, atordoado)          2.6  fala: "Agora, Volumar!"
+    #   2.8  Volumar tenta selá-lo: círculos roxos               6.0  o selo se quebra, Vorax se levanta e ruge
+    #   8.4  fala: a revelação (Volumar descende de Lúmen)        8.6  Vorax levanta voo
+    #   9.4  DUELO de feitiços: esferas x bolas de fogo, colisões no ar e no escudo
+    #  16.6  fala: "Chega de truques!"                           16.8  carga da SUPER RAJADA
+    #  18.4  rajada contra o escudo   19.2 fala: "não vou aguentar"   20.2  o escudo quebra: Volumar cai
+    #  23.4  fim: a batalha continua, com Vorax furioso
+    CUT_END = 23.4
+
+    def start_cut(self):
+        d = self.dragon
+        V = np.array([self.volumar_pos[0], 0.0, self.volumar_pos[2]])
+        u = d['p'] - V
+        u[1] = 0
+        u = cg.normalize(u) if np.linalg.norm(u) > 1e-3 else np.array([0, 0, 1.0])
+        G = V + u * 15                                    # onde Vorax cai
+        G[0] = max(WORLD[0] + 12, min(WORLD[1] - 12, G[0]))
+        G[2] = max(WORLD[2] + 12, min(WORLD[3] - 12, G[2]))
+        self.cut = {'t': 0.0, 'done': set(), 'G': G, 'from': d['p'].copy(), 'proj': [], 'cast': 0.0, 'spit': 0.0,
+                    'hold': V + u * 20 + np.array([0, self.ground_y(V[0], V[2]) + 9, 0]), 'side': 1.0}
+        self.fires, self.burns, self.warns, self.vbolts = [], [], [], []
+        d['spit'] = 0
+        d['stun'] = 0
+        self.vspells = []
+        self.knock_t = 0.0
+        audio.sfx('dragon_hurt', 1.0)
+        audio.sfx('vx_grunt', 1.0)
+        audio.sfx('roar', 0.9)
+        d['flash'] = 0.4
+        if not self.grounded():
+            self.play('Hit')
+        self.wz_base('Idle')
+        self.wz_play('Idle')
+
+    def cut_once(self, key, cond):
+        if cond and key not in self.cut['done']:
+            self.cut['done'].add(key)
+            return True
+        return False
+
+    def cut_vc(self):
+        """Centro de Volumar (altura do peito), onde fica o escudo."""
+        return self.volumar_pos + np.array([0, self.ground_y(*self.volumar_pos[[0, 2]]) + 1.3, 0])
+
+    def cut_set_anim(self, anim, at, speed):
+        d = self.dragon
+        d['anim'], d['at'], d['speed'] = anim, at, speed
+
+    def cut_paused(self, dt):
+        """Durante as falas a cena congela, mas o fogo da rajada continua saindo (senão o jato some)."""
+        c = self.cut
+        if 18.4 <= c['t'] < 20.6:
+            self.cut_beam(dt)
+        audio.get().loop('amb_fire', 18.4 <= c['t'] < 20.6, 1.0)
+
+    def cut_beam(self, dt):
+        V = self.cut_vc()
+        mouth = self.snout_world(self.dragon)
+        dist = float(np.linalg.norm(V - mouth))
+        self.pfx['breath'].burst(int(2600 * dt) + 1, mouth, direction=V - mouth, speed=(dist * 1.6, dist * 2.1),
+                                 spread=0.05)
+        self.pfx['flame'].burst(6, V, speed=(2.0, 6.0))
+        self.pfx['magic'].burst(2, V, speed=(2.0, 5.0))
+
+    def update_cut(self, dt):
+        c = self.cut
+        c['t'] += dt
+        t = c['t']
+        d = self.dragon
+        # relógio da animação do dragão (as de golpe voltam à base)
+        d['at'] += dt * d['speed']
+        if d['anim'] not in DRAGON_LOOPS and d['anim'] not in ('DeathGround',) and d['at'] >= self.vorax.dur[d['anim']]:
+            d['anim'], d['at'], d['speed'] = d['base'], 0.0, d.get('base_speed', 1.0)
+        d['flash'] = max(0, d['flash'] - dt)
+        V = self.cut_vc()
+        dv = V - d['p']
+        yaw = math.degrees(math.atan2(dv[0], dv[2]))
+        G = c['G']
+        gy = self.ground_y(G[0], G[2])
+        mouth = self.snout_world(d)
+
+        # ---- 1. Vorax é derrubado
+        if t < 1.6 and not self.grounded():
+            k = t / 1.6
+            k = k * k
+            land = np.array([G[0], gy + DRAGON_SCALE * self.vorax_cy['air'], G[2]])
+            d['p'] = c['from'] + (land - c['from']) * k
+            self.turn_to(yaw, 120, dt)
+            d['bank'] = 25 * math.sin(t * 9)
+        if self.cut_once('down', t >= 1.6 or (t >= 0.3 and self.grounded())):
+            gy = self.ground_y(d['p'][0], d['p'][2])
+            d['p'] = np.array([d['p'][0], gy + self.vorax_lift + 1.2, d['p'][2]])
+            c['G'] = np.array([d['p'][0], 0.0, d['p'][2]])
+            d['base'] = 'Idle'
+            self.cut_set_anim('DeathGround', 0.0, 1.0)      # desaba, atordoado (sem chegar ao fim da morte)
+            self.pfx['dust'].burst(180, np.array([d['p'][0], gy + 0.3, d['p'][2]]))
+            audio.sfx('thud', 1.0)
+            audio.sfx('vx_boom', 0.8)
+            audio.sfx('stones', 0.8)
+            d['bank'] = 0.0
+        if 'down' in c['done'] and t < 6.0:
+            self.stick_ground(dt)
+            if d['anim'] == 'DeathGround' and d['at'] >= 0.95:
+                d['speed'] = 0.0                              # fica caído
+        if self.cut_once('say1', t >= 2.6):
+            self.say([('Sir Lineu', 'knight', 'Ele caiu! AGORA, Volumar!'),
+                      ('Volumar', 'wizard', 'Afaste-se, Lineu. Vou selá-lo de uma vez por todas!')])
+            return
+
+        # ---- 2. a tentativa de selamento
+        if 2.8 <= t < 6.0:
+            self.wz_face(d['p'], dt)
+            if self.wz['anim'] != 'Spell1':
+                self.wz_play('Spell1', 0.9)
+            if random.random() < 0.5:
+                a = random.uniform(0, 2 * math.pi)
+                self.pfx['magic'].burst(1, np.array([d['p'][0] + 8 * math.cos(a), gy + 0.3, d['p'][2] + 8 * math.sin(a)]),
+                                        direction=(0, 1, 0), speed=(1.0, 3.0))
+        if self.cut_once('seal_snd', t >= 2.8):
+            audio.sfx('sp_charge', 1.0)
+            audio.sfx('sp_prison', 0.9)
+            audio.sfx('spell2', 0.8)
+        if self.cut_once('struggle', t >= 4.8):
+            audio.sfx('vx_growl', 1.0)
+            audio.sfx('growl', 0.8)
+        if 4.8 <= t < 6.0 and random.random() < 0.06:
+            audio.sfx(random.choice(('vx_grunt', 'vx_growl', 'sp_hit')), 0.7)
+            d['flash'] = 0.3
+        if 4.8 <= t < 6.0 and random.random() < 0.15:
+            d['flash'] = 0.12
+            self.pfx['spark'].burst(10, d['p'] + np.random.normal(0, 2, 3))
+        if self.cut_once('break', t >= 6.0):                  # o selo não aguenta
+            audio.sfx('shatter2', 1.0)
+            audio.sfx('sp_break', 1.0)
+            audio.sfx('glass_break', 0.8)
+            self.pfx['magic'].burst(250, np.array([d['p'][0], gy + 2.5, d['p'][2]]))
+            self.cut_set_anim('DeathGround', 0.95, -1.2)      # levanta (a queda tocada ao contrário)
+        if 6.0 <= t < 8.6:
+            self.stick_ground(dt)
+            self.turn_to(yaw, 60, dt)
+            if d['anim'] == 'DeathGround' and d['at'] <= 0.0:
+                self.cut_set_anim('Roar', 0.0, 1.0)
+                audio.sfx('vx_roar_big', 1.0)
+        if self.cut_once('say2', t >= 8.4):
+            self.say([('Vorax', 'dragon', 'Essa luz... esse VOLUME... Eu conheço esse cheiro. Você carrega o MEU sangue, velho!'),
+                      ('Volumar', 'wizard', 'Sim, Vorax. Ou devo chamá-lo pelo seu verdadeiro nome... LÚMEN.'),
+                      ('Volumar', 'wizard', 'Sou descendente do deus da Luz. Antes de você se perder, o seu poder correu nas veias '
+                                            'da minha família. É por isso que só eu continuei enxergando a profundidade quando '
+                                            'você achatou o mundo.'),
+                      ('Sir Lineu', 'knight', 'Lúmen?! O deus da Luz da lenda?! Vorax ERA um dos deuses antigos?!'),
+                      ('Vorax', 'dragon', 'Um herdeiro da minha luz... Enquanto você existir, o volume nunca será só MEU. '
+                                          'Você é a última ameaça que me resta, Volumar... e vai QUEIMAR!'),
+                      ('Volumar', 'wizard', 'Para trás, Lineu! Esta é uma briga de família!')])
+            return
+
+        # ---- 3. o duelo de feitiços
+        if self.cut_once('fly', t >= 8.6):
+            d['base'], d['base_speed'] = 'Flying', 1.3
+            self.cut_set_anim('Flying', 0.0, 1.3)
+            d['p'][1] += DRAGON_SCALE * self.vorax_cy['air'] - self.vorax_lift
+            d['vel'] = np.array([0, 6.0, 0])
+            audio.sfx('wings', 1.0)
+            audio.sfx('vx_roar', 0.8)
+            self.pfx['dust'].burst(120, np.array([d['p'][0], gy + 0.3, d['p'][2]]))
+        if t >= 8.6:
+            self.fly_to(c['hold'] + np.array([4 * math.sin(t * 0.9), 1.5 * math.sin(t * 1.7), 0]), 14, dt, face=yaw)
+        if 9.4 <= t < 16.4:
+            # Volumar dança de um lado para o outro enquanto lança feitiços
+            u = d['p'] - V
+            u[1] = 0
+            u = cg.normalize(u)
+            perp = np.array([u[2], 0, -u[0]])
+            if int((t - 9.4) / 1.6) % 2 != (0 if c['side'] > 0 else 1):
+                c['side'] = -c['side']
+            new = self.volumar_pos + perp * c['side'] * 3.2 * dt
+            if not self.collide(new):
+                self.volumar_pos = new
+            self.wz_face(d['p'], dt)
+            c['cast'] -= dt
+            if c['cast'] <= 0:
+                c['cast'] = random.uniform(0.35, 0.55)
+                self.wz_play(random.choice(('Spell2', 'Staff_Attack', 'Spell2')), 1.7)
+                tip = self.staff_tip()
+                aim = d['p'] + np.random.normal(0, 1.2, 3)
+                c['proj'].append({'k': 'orb', 'p': tip, 'v': cg.normalize(aim - tip) * 34.0, 't': 2.0})
+                audio.sfx(random.choice(('sp_missile', 'spell', 'bolt')), 0.5)
+            c['big'] = c.get('big', 0.8) - dt
+            if c['big'] <= 0:                                 # a cada 1.4 s, uma magia grande no meio da saraivada
+                c['big'] = 1.4
+                c['cast'] = 0.6
+                self.cast_spell(random.choice(('pillar', 'cannon', 'rain', 'prison', 'homing')), visual=True)
+            c['spit'] -= dt
+            if c['spit'] <= 0:
+                c['spit'] = random.uniform(0.7, 1.0)
+                self.play('Attack', 2.0)
+                c['spit_at'] = 0.45 * self.vorax.dur['Attack'] / 2.0
+            if c.get('spit_at', 0) > 0:
+                c['spit_at'] -= dt
+                if c['spit_at'] <= 0:
+                    vv = cg.normalize(V - mouth) * 24.0
+                    for ang in (-12, 0, 12):
+                        a = math.radians(ang)
+                        ca, sa = math.cos(a), math.sin(a)
+                        c['proj'].append({'k': 'fire', 'p': mouth.copy(), 't': 3.0,
+                                          'v': np.array([vv[0] * ca + vv[2] * sa, vv[1], -vv[0] * sa + vv[2] * ca])})
+                    audio.sfx('fireball', 0.8)
+                    audio.sfx(random.choice(('vx_attack', 'vx_growl')), 0.7)
+            if random.random() < 0.04:                        # relâmpagos de magia no ar
+                audio.sfx(random.choice(('cast_fire', 'spell2', 'sp_charge')), 0.4)
+        # projéteis do duelo: esferas acertam o dragão, bolas de fogo batem no escudo, e se chocam no ar
+        for pr in c['proj']:
+            pr['p'] = pr['p'] + pr['v'] * dt
+            pr['t'] -= dt
+            (self.pfx['magic'] if pr['k'] == 'orb' else self.pfx['flame']).burst(2, pr['p'], speed=(0.2, 1.0))
+            if pr['k'] == 'orb' and np.linalg.norm(pr['p'] - d['p']) < 4.2:
+                pr['t'] = 0
+                self.pfx['spark'].burst(30, pr['p'])
+                d['flash'] = 0.12
+                audio.sfx('sp_hit', 0.5)
+            elif pr['k'] == 'fire' and np.linalg.norm(pr['p'] - V) < 1.9:
+                pr['t'] = 0
+                self.pfx['flame'].burst(40, pr['p'], speed=(1.0, 5.0))
+                audio.sfx('vx_fire_hit', 0.5)
+                audio.sfx('sp_shield', 0.4)
+                c['shield_hit'] = 0.2
+        for a_ in c['proj']:
+            if a_['k'] != 'orb' or a_['t'] <= 0:
+                continue
+            for b_ in c['proj']:
+                if b_['k'] == 'fire' and b_['t'] > 0 and np.linalg.norm(a_['p'] - b_['p']) < 1.4:
+                    a_['t'] = b_['t'] = 0
+                    self.pfx['magic'].burst(40, a_['p'])
+                    self.pfx['flame'].burst(40, a_['p'], speed=(1.0, 6.0))
+                    audio.sfx('vx_meteor', 0.5)
+        c['proj'] = [pr for pr in c['proj'] if pr['t'] > 0]
+        c['shield_hit'] = max(0.0, c.get('shield_hit', 0.0) - dt)
+        if self.cut_once('say3', t >= 16.6):
+            self.say([('Vorax', 'dragon', 'CHEGA de truques! Vou mostrar o que é o poder de um DEUS!')])
+            return
+
+        # ---- 4. a SUPER RAJADA
+        if self.cut_once('shield', t >= 16.8):
+            self.wz_play('Spell1', 0.6)                       # Volumar ergue o cajado: escudo máximo
+            audio.sfx('sp_shield', 1.0)
+            audio.sfx('forcefield', 0.8)
+            audio.sfx('vx_inhale', 1.0)
+        if 16.8 <= t < 20.2:
+            self.wz_face(d['p'], dt)
+            if self.wz['anim'] != 'Spell1':
+                self.wz_play('Spell1', 0.6)
+        if self.cut_once('breath', t >= 18.0):
+            self.play('FlyBreath', 0.7)
+        if 16.8 <= t < 18.4:                                  # carga: o fogo é sugado para a boca
+            for _ in range(10):
+                q = mouth + cg.normalize(np.random.normal(0, 1, 3)) * random.uniform(2.5, 5.5)
+                self.pfx['flame'].burst(1, q, direction=mouth - q, speed=(4.0, 7.0))
+        if self.cut_once('blast', t >= 18.4):
+            audio.sfx('fireball', 1.0)
+            audio.sfx('vx_roar_big', 1.0)
+            audio.sfx('vx_boom', 0.8)
+        if 18.4 <= t < 20.6:
+            self.cut_beam(dt)
+        audio.get().loop('amb_fire', 18.4 <= t < 20.6, 1.0)
+        if self.cut_once('say4', t >= 19.2):
+            self.say([('Volumar', 'wizard', 'Ngh... é forte demais... Lineu... eu... não vou aguentar...!'),
+                      ('Volumar', 'wizard', 'Lembre-se... o volume não pertence a ninguém... ele é de TODOS!')])
+            return
+        if self.cut_once('hit', t >= 20.2):                   # o escudo quebra: Volumar cai
+            audio.sfx('shatter', 1.0)
+            audio.sfx('sp_break', 1.0)
+            audio.sfx('vx_boom', 1.0)
+            audio.sfx('explosion', 0.8)
+            self.pfx['flame'].burst(200, V, speed=(2.0, 9.0))
+            self.pfx['magic'].burst(160, V)
+            self.wz_play('Death', 0.8)
+            self.vol_mode = 'dead'
+            self.volumar_dead = True
+
+        # ---- 5. fim
+        if t >= self.CUT_END:
+            self.cut = None
+            audio.get().loop('amb_fire', False)
+            self.iframes = 2.5
+            self.toast('Vorax está FURIOSO!', C['red'], 3)
+            self.set_mode('orbit')
+            self.say([('Sir Lineu', 'knight', 'VOLUMAR!!! NÃÃÃO!'),
+                      ('Vorax', 'dragon', 'HAHAHA! O último herdeiro de Lúmen virou cinzas! Agora o volume é só MEU... '
+                                          'e você é o próximo, cavaleirinho!'),
+                      ('Sir Lineu', 'knight', 'Você vai PAGAR por isso, Vorax! Por Volumar... e pelo volume de TODOS!')])
+
+    def cut_camera(self):
+        """Tomadas por fase: queda (aberta), selamento (sobre o ombro de Volumar), Vorax se erguendo (de baixo),
+        duelo (câmera girando em volta dos dois), rajada (lateral) e close em Volumar."""
+        t = self.cut['t']
+        d = self.dragon
+        V = self.volumar_pos + np.array([0, self.ground_y(*self.volumar_pos[[0, 2]]), 0])
+        D = d['p']
+        u = D - V
+        u[1] = 0
+        u = cg.normalize(u) if np.linalg.norm(u) > 1e-3 else np.array([0, 0, 1.0])
+        perp = np.array([u[2], 0, -u[0]])
+        mid = (V + D) / 2
+        dist = float(np.linalg.norm((D - V)[[0, 2]]))
+        if t < 2.8:
+            e, c = V - u * 5.0 + perp * 7.0 + np.array([0, 4.5, 0]), D
+        elif t < 6.0:
+            e, c = V - u * 3.5 + perp * 1.8 + np.array([0, 2.3, 0]), D + np.array([0, -1.0, 0])
+        elif t < 8.6:
+            e, c = V + u * 5.0 - perp * 3.0 + np.array([0, 0.8, 0]), D + np.array([0, 2.0, 0])
+        elif t < 16.6:
+            a = math.radians((t - 8.6) * 14.0)
+            r_ = dist * 0.7 + 9.0
+            off = (perp * math.cos(a) - u * math.sin(a) * 0.6) * r_
+            e, c = mid + off + np.array([0, 5.0, 0]), mid + np.array([0, 2.0, 0])
+        elif t < 20.2:
+            e, c = mid + perp * (dist * 0.75 + 6) + np.array([0, 4.0, 0]), mid
+        else:
+            e, c = V + perp * 4.5 + u * 2.5 + np.array([0, 1.6, 0]), V + np.array([0, 0.5, 0])
+        e[1] = max(e[1], self.ground_y(e[0], e[2]) + 0.6)
+        return e, c
+
+    def draw_cut_fx(self, r):
+        c = self.cut
+        if c is None:
+            return
+        t = c['t']
+        d = self.dragon
+        if 2.8 <= t < 6.3:                                    # selo de Volumar (círculos roxos) - e ele se quebra
+            kin = min(1.0, (t - 2.8) / 1.2)
+            kin = kin * kin * (3 - 2 * kin)
+            fade = 1.0 if t < 6.0 else max(0.0, 1 - (t - 6.0) / 0.3)       # quebra: apaga num instante
+            flick = 1.0 if t < 4.8 else 0.5 + 0.5 * abs(math.sin(t * 23))
+            gy = self.ground_y(d['p'][0], d['p'][2])
+            for j, h in enumerate((0.15, 2.4)):
+                rad = (8.5 - 1.5 * j) * kin
+                ang = math.radians(t * (70 if j == 0 else -90))
+                ca, sa = math.cos(ang), math.sin(ang)
+                U = np.array([ca, 0.0, sa]) * 2 * rad
+                Vv = np.array([-sa, 0.0, ca]) * 2 * rad
+                o = np.array([d['p'][0], gy + h, d['p'][2]]) - (U + Vv) / 2
+                r.decal(o, U, Vv, self.circle_tex['forma'][3], layer=1.0, light=1.3 * fade * flick, glow=True,
+                        depth_bias=0.08)
+        for pr in c['proj']:
+            r.sphere(pr['p'], 0.4 if pr['k'] == 'orb' else 0.6, (210, 150, 255) if pr['k'] == 'orb' else (255, 120, 30))
+        if 16.8 <= t < 20.6:                                  # bola de fogo crescendo na boca
+            k = min(1.0, (t - 16.8) / 1.6)
+            r.sphere(self.snout_world(d), 0.3 + 1.1 * k + 0.1 * math.sin(t * 30), (255, 160, 60), layer=1.02)
+        if (9.4 <= t < 16.4 and c.get('shield_hit', 0) > 0) or 16.8 <= t < 20.2:     # escudo de Volumar
+            flick = 1.7 + 0.08 * math.sin(t * 40) * (1 if t > 18.4 else 0.3)
+            r.sphere(self.cut_vc(), flick, (190, 140, 255), layer=1.01)
+
+    # ---------------------------------------------------------------- selamento
+    def seal_ready(self):
+        return (self.state == 'won' and self.dragon is not None and self.dragon_dead > 1.6 and self.seal_t is None
+                and self.cut is None)
+
+    def start_seal(self):
+        d = self.dragon
+        self.seal_t = 0.0
+        self.seal_done = set()
+        gy = self.ground_y(d['p'][0], d['p'][2])
+        self.seal_c = np.array([d['p'][0], gy + 3.2, d['p'][2]])
+        audio.sfx('spell2', 1.0)
+        audio.sfx('portal_open', 0.9)
+
+    def update_seal(self, dt):
+        """Três círculos mágicos cercam Vorax (0-1.2 s), ele encolhe e sobe para dentro de um cristal (1.2-3.2 s),
+        o cristal se forma num clarão e os círculos se apagam. Então começa a Restauração."""
+        self.seal_t += dt
+        t = self.seal_t
+        c = self.seal_c
+        if t < 3.4:
+            for _ in range(3):
+                a = random.uniform(0, 2 * math.pi)
+                h = random.choice((0.2, 2.7, 5.2))
+                self.pfx['magic'].burst(1, c + np.array([8 * math.cos(a), h - 3.2, 8 * math.sin(a)]),
+                                        direction=(0, 1, 0), speed=(0.5, 2.0))
+        if 'whoosh' not in self.seal_done and t >= 1.2:
+            self.seal_done.add('whoosh')
+            audio.sfx('portal_whoosh', 1.0)
+        if 'gem' not in self.seal_done and t >= 3.2:
+            self.seal_done.add('gem')
+            audio.sfx('gem2', 1.0)
+            audio.sfx('shatter2', 0.7)
+            self.pfx['magic'].burst(220, c)
+            self.pulse = 2.0
+        if t >= 5.0:
+            self.seal_t = None
+            self.dragon = None
+            self.dragon_dead = 0
+            self.start_restore()
+
+    def draw_seal(self, r):
+        t = self.seal_t
+        if t is not None and t < 4.6:
+            kin = min(1.0, t / 1.0)
+            kin = kin * kin * (3 - 2 * kin)
+            fade = 1.0 - min(1.0, max(0.0, (t - 3.4) / 1.2))
+            c = self.seal_c
+            gy = c[1] - 3.2
+            for j, h in enumerate((0.15, 2.7, 5.2)):
+                rad = (9.0 - 1.5 * j) * kin
+                if rad < 0.2:
+                    continue
+                ang = math.radians(t * (60 if j % 2 == 0 else -80) + 40 * j)
+                ca, sa = math.cos(ang), math.sin(ang)
+                U = np.array([ca, 0.0, sa]) * 2 * rad
+                Vv = np.array([-sa, 0.0, ca]) * 2 * rad
+                o = np.array([c[0], gy + h, c[2]]) - (U + Vv) / 2
+                r.decal(o, U, Vv, self.circle_tex['selo'][3], layer=1.0, light=1.3 * fade, glow=True, depth_bias=0.08)
+        if self.seal_c is not None and (t is None or t > 3.2):     # Vorax selado no cristal (fica lá para sempre)
+            if not hasattr(self, 'seal_cols'):
+                self.seal_cols = [(min(255, int(cc[2] * 0.9 + 60)), int(cc[1] * 0.2), int(cc[0] * 0.35 + 40))
+                                  for cc in self.crystal_glow]
+            c = self.seal_c + np.array([0, 0.3 * math.sin(self.t * 1.7), 0])
+            k = 1.0 if t is None else min(1.0, (t - 3.2) / 0.4)
+            M = cg.T3(*c) @ cg.Ry(self.t * 50) @ cg.S3(2.4 * k, 2.4 * k, 2.4 * k) @ cg.T3(0, -0.5, 0)
+            cm = self.full(self.crystal_m)
+            r.mesh(cm.verts, cm.faces, M, (220, 40, 60), colors=self.seal_cols, light=False)
+            r.sphere(c, 0.35 * k, (255, 120, 120), layer=1.02)
 
     # --------------------------------------------------------------- desenho
     def draw_sky(self, surf):
         k = self.dim
         self.r.fog_color = tuple(int(a + (b - a) * k) for a, b in zip((182, 200, 228), (128, 130, 136)))
         top = tuple(int(a + (b - a) * k) for a, b in zip((62, 112, 196), (96, 98, 104)))
+        self.sky_top = top
         bot = self.r.fog_color
         horizon = VIEW.y + VIEW.h / 2 - math.tan(math.radians(self.pitch)) * (VIEW.h / 2) / math.tan(math.radians(self.r.fov / 2))
         if self.gpu:                              # mesmo céu, desenhado pela GPU (imagem final opaca)
@@ -1960,26 +3433,34 @@ class Fase9(Phase):
         v = self.vorax.pose('hi', d['anim'], d['at'])[0][self.vorax_snout]
         return (self.dragon_matrix(d) @ np.append(v, 1.0))[:3]
 
-    def wizard_matrix(self):
-        bob = 0.25 + 0.15 * math.sin(self.t * 2)
-        d = self.pos - self.volumar_pos
-        yaw = math.degrees(math.atan2(d[0], d[2]))
-        return cg.T3(self.volumar_pos[0], bob, self.volumar_pos[2]) @ cg.Ry(yaw) @ cg.S3(1.15, 1.15, 1.15)
-
     def dragon_matrix(self, d):
+        """M = T(p) · Ry(yaw) · Rz(rolagem) · S(escala) · T(0, -centro, 0): p é o centro do corpo; o centro da
+        pose muda entre o voo e as poses em terra (patas no chão), por isso vem do grupo da animação."""
         p = d['p'].copy()
         sy = 1.0
         roll = d['bank']
+        grp = 'ground' if d['anim'] in DRAGON_GROUND else 'air'
+        off = self.vorax_cy[grp]
         if self.dragon_dead:
             k = min(1.0, self.dragon_dead / 1.6)
-            p[1] = max(0.0, p[1] * (1 - k))
-            roll = d['bank'] * (1 - k)            # a animação de morte cuida da queda do corpo
-            if self.dragon_dead > 1.6:            # o Achatador... achatado!
-                sy = max(0.04, 1 - (self.dragon_dead - 1.6) * 1.5)
+            if grp == 'ground':                   # tomba de lado e o corpo desaba sobre as patas
+                roll = 24 * k * k * (3 - 2 * k)
+                p[1] -= 0.9 * k
+            else:
+                p[1] = max(0.0, p[1] * (1 - k))
+                roll = d['bank'] * (1 - k)        # a animação de morte cuida da queda do corpo
+            if self.dragon_dead > 1.6 and grp == 'air':     # caído: apoiado no chão
+                p[1] = self.ground_y(p[0], p[2]) + 0.05
+                off = self.vorax_low[grp]
                 roll = 0
-                p[1] = 0.05
-        return (cg.T3(*p) @ cg.Ry(d['yaw']) @ cg.Rz(roll) @ cg.S3(DRAGON_SCALE, DRAGON_SCALE * sy, DRAGON_SCALE)
-                @ cg.T3(0, -self.vorax_mid if sy == 1.0 else 0.0, 0))
+        sc = DRAGON_SCALE
+        if self.seal_t is not None:               # selamento: encolhe e sobe até o cristal
+            k = min(1.0, max(0.0, (self.seal_t - 1.2) / 2.0))
+            k = k * k * (3 - 2 * k)
+            p = p + (self.seal_c - p) * k
+            sc *= max(0.001, 1 - k)
+            off = self.vorax_cy[grp]               # encolhe em volta do centro do corpo
+        return (cg.T3(*p) @ cg.Ry(d['yaw']) @ cg.Rz(roll) @ cg.S3(sc, sc * sy, sc) @ cg.T3(0, -off, 0))
 
     def sync_mouse(self):
         """Captura o mouse durante o jogo e o libera em diálogos, no pergaminho e no fim."""
@@ -1994,13 +3475,63 @@ class Fase9(Phase):
             pygame.mouse.get_rel()
             self._skip_motion = 2 if want else 0
 
+    def draw_limbo(self, surf):
+        """O Limbo tem céu, luz e névoa próprios; os do mundo são guardados e devolvidos depois."""
+        r = self.r
+        saved = (r.light, r.ambient, r.fog_color, r.fog_start, r.fog_end, r.fog_max)
+        r.light, r.ambient = cg.normalize((0.35, 0.85, 0.25)), 0.5
+        r.fog_start, r.fog_end, r.fog_max = 70, 240, 0.9
+        self.limbo.draw_sky(surf, VIEW)
+        eye = self.pos
+        r.set_camera(eye, eye + self.forward(), (0, 1, 0))
+        r.begin()
+        self.limbo.draw(r, eye)
+        self.pollen.draw(r)
+        for em in self.pfx.values():
+            em.draw(r)
+        try:
+            r.render(surf)
+        except Exception as e:
+            if not self.gpu:
+                raise
+            self.fallback_software(e)
+        r = self.r
+        r.light, r.ambient, r.fog_color, r.fog_start, r.fog_end, r.fog_max = saved
+        self.draw_hud(surf)
+        self.draw_flash(surf)
+
+    def draw_flash(self, surf):
+        if self.flash > 0:
+            fl = pygame.Surface(VIEW.size, pygame.SRCALPHA)
+            fl.fill((255, 255, 255, int(255 * min(1.0, self.flash))))
+            surf.blit(fl, VIEW.topleft)
+
+    def draw_vision(self, surf):
+        """Visão através do altar do Limbo: bordas escurecidas em roxo (vinheta radial)."""
+        if self.vignette is None:
+            w, h = VIEW.size
+            yy, xx = np.mgrid[0:h, 0:w]
+            d = np.hypot((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2))
+            a = (np.clip((d - 0.65) / 0.55, 0, 1) ** 1.5 * 220).astype(np.uint8).T
+            v = pygame.Surface((w, h), pygame.SRCALPHA)
+            v.fill((40, 10, 70, 255))
+            pygame.surfarray.pixels_alpha(v)[:] = a
+            self.vignette = v
+        surf.blit(self.vignette, VIEW.topleft)
+
     def on_draw(self, surf):
         self.sync_mouse()
+        if self.state == 'limbo' and self.ritual is None and self.limbo is not None:
+            self.draw_limbo(surf)
+            return
         self.draw_sky(surf)
         f = self.forward()
         eye = self.pos
         r = self.r
         r.set_camera(eye, eye + f, (0, 1, 0))
+        if self.cut is not None:                  # cutscene: câmera de cinema
+            eye, cc = self.cut_camera()
+            r.set_camera(eye, cc, (0, 1, 0))
         if self.ritual is not None:               # a câmera voa até o alvo do ritual
             self.cam_blend = min(1.0, self.cam_blend + self._dt * 2.2)
             k = self.cam_blend * self.cam_blend * (3 - 2 * self.cam_blend)
@@ -2010,27 +3541,28 @@ class Fase9(Phase):
             r.set_camera(e2, c2, (0, 1, 0))
             eye = e2
         r.begin()
+        cm = self.cloud_m
+        cc = self.full(cm)
         for pos, size, seed in self.clouds:
-            # as nuvens acompanham o jogador (ficam sempre "no céu", muito longe)
-            r.billboard(pos + np.array([eye[0], 0, eye[2]]),
-                        lambda px, fl, sd=seed: self.cloud_img(px, fl, sd), size, layer=-1)
+            # nuvens 3D (Quaternius): acompanham o jogador (ficam sempre "no céu", muito longe)
+            p = pos + np.array([eye[0], 0, eye[2]])
+            Mc = cg.T3(*p) @ cg.Ry(seed % 360) @ cg.S3(size, size * 0.8, size)
+            r.mesh(cc.verts, cc.faces, Mc, (240, 244, 252), colors=cc.cols, layer=-1, fogk=0.25,
+                   light=False)
         r.mesh(self.far_ground[0], self.far_ground[1], np.eye(4), (78, 140, 66), layer=-0.8, light=False)
         gv, gf, gc = self.ground
         r.mesh(gv, gf, np.eye(4), (80, 150, 70), layer=0, colors=gc)
-        # lagos: margem + água com brilho animado
-        ph = np.arange(len(self.lake_faces))
-        wc = np.stack([64 + 14 * np.sin(self.t * 1.7 + ph * 0.9), 128 + 16 * np.sin(self.t * 1.3 + ph * 0.7),
-                       196 + 12 * np.sin(self.t * 2.1 + ph * 0.5)], axis=1).astype(np.float32)
-        for shore_v, lake_v in self.lakes:
-            r.mesh(shore_v, self.lake_faces, np.eye(4), (214, 196, 140), layer=0.3, light=False)
-            r.mesh(lake_v, self.lake_faces, np.eye(4), (60, 120, 190), layer=0.4, light=False, colors=wc)
-        r.mesh(self.path[0], self.path[1], self.path[2], (176, 160, 128), layer=0.45)
+        self.draw_lakes(r, eye)
+        if self.path_k > 0.02:                    # o caminho some no caos e volta com o Ritual da Reta
+            pc = tuple(int(80 + (a - 80) * self.path_k) if i != 1 else int(150 + (a - 150) * self.path_k)
+                       for i, a in enumerate((176, 160, 128)))
+            r.mesh(self.path[0], self.path[1], self.path[2], pc, layer=0.45)
         rise, shake = self.flat_height()
         cut = r.fog_end + 10                      # além disso a névoa já esconde tudo
         # reinos achatados (textura no chão) e seus habitantes 2D; somem quando o feitiço se desfaz
         if rise < 0.5:
             for kg in self.kingdoms:
-                if np.linalg.norm(np.array(kg['c']) - eye[[0, 2]]) < 110:
+                if np.linalg.norm(np.array(kg['c']) - eye[[0, 2]]) < 125:
                     r.decal(kg['o'], (kg['w'], 0, 0), (0, 0, kg['h']), kg['tex'], layer=0.5)
             for p in self.people:
                 kg = self.kingdoms[p['k']]
@@ -2047,7 +3579,7 @@ class Fase9(Phase):
         for ch in self.chunks:
             if ch['far']:                             # montanhas: menos névoa, para aparecerem no horizonte
                 v, fs, cs = ch['mesh']
-                r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, fogk=0.6, static=True)
+                r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, fogk=0.48, static=True)
                 continue
             dist = math.hypot(ch['c'][0] - eye[0], ch['c'][1] - eye[2])
             if dist - ch['r'] > cut or not r.visible(ch['bc'], ch['br']):
@@ -2065,7 +3597,7 @@ class Fase9(Phase):
             sy = fp['sy'] + (1 - fp['sy']) * rise + shake * (0.14 + 0.1 * abs(math.sin(self.t * 23 + fp['ph'])))
             M = cg.T3(fp['x'], 0, fp['z']) @ cg.Ry(fp['ry']) @ cg.S3(fp['s'], fp['s'] * min(1.0, sy), fp['s'])
             # esmagada, a construção é quase uma laje: a malha simplificada basta até ela se erguer
-            mm = fp['m'] if rise > 0 else (fp['m'].lod or fp['m'])
+            mm = self.full(fp['m']) if rise > 0 else (fp['m'].lod or fp['m'])
             r.mesh(mm.verts, mm.faces, M, (200, 200, 200), colors=mm.cols, cull=True)
         # grama e flores perto da câmera, com as pontas balançando ao vento
         gr = self.grass_r
@@ -2081,34 +3613,25 @@ class Fase9(Phase):
                 r.mesh(v, g['f'], None, (90, 160, 70), colors=g['col'], cull=False, light=False)
         # pás do moinho girando
         mx, mz = self.mill_pos
-        Mb = (cg.T3(mx, 0, mz) @ cg.Ry(30) @ cg.T3(0, 6.6, -3.6) @ cg.Rz(self.t * 40) @ cg.S3(6, 6, 6)
+        hy, hz = self.mill_hub
+        Mb = (cg.T3(mx, 0, mz) @ cg.Ry(30) @ cg.T3(0, hy, hz) @ cg.Rz(self.t * 40) @ cg.S3(6, 6, 6)
               @ cg.T3(0, -0.69, 0))
-        bl = self.blades
+        bl = self.full(self.blades)
         r.mesh(bl.verts, bl.faces, Mb, (200, 200, 200), colors=bl.cols, cull=False)
         # cristais girando, cada um com um feixe de luz visível de longe
         for i, c in enumerate(self.crystals):
             if not self.got[i]:
                 r.line(c + np.array([0, 1.0, 0]), c + np.array([0, 80.0, 0]), (150, 235, 255), 3)
                 M = cg.T3(c[0], c[1] + 0.4 * math.sin(self.t * 2 + i), c[2]) @ cg.Ry(self.t * 90)
-                r.mesh(self.octa[0], self.octa[1], M @ cg.S3(1.25, 1.6, 1.25), (120, 225, 255), light=False,
-                       outline=(235, 250, 255))
+                cm = self.full(self.crystal_m)
+                r.mesh(cm.verts, cm.faces, M @ cg.S3(3.0, 3.0, 3.0) @ cg.T3(0, -0.5, 0), (120, 225, 255),
+                       colors=self.crystal_glow, light=False)        # brilha por conta própria
                 r.sphere(c + np.array([0, 0.4 * math.sin(self.t * 2 + i), 0]), 0.3, (200, 245, 255), layer=1.02)
-        # Volumar 3D (com chapéu de mago) e faíscas mágicas
-        Mw = self.wizard_matrix()
-        wdist = float(np.linalg.norm(self.volumar_pos - eye))
-        wz = self.wiz
-        zb = wdist < ZBUF_DIST[self.hq]
-        if zb:                                    # mago, aba e chapéu num só z-buffer
-            r.zbuffer_begin()
-        r.mesh(wz.verts, wz.faces, Mw, (200, 200, 200), colors=wz.cols, cull=True)
-        r.mesh(self.brim[0], self.brim[1], Mw @ cg.T3(0, 2.12, 0), (92, 44, 140))
-        r.mesh(self.hat[0], self.hat[1], Mw @ cg.T3(0, 2.15, 0) @ cg.Rx(-12), (120, 60, 180))
-        if zb:
-            r.zbuffer_end()
-        for k in range(3):
-            a = self.t * 2 + k * 2.09
-            sp = self.volumar_pos + np.array([1.1 * math.cos(a), 1.6 + 0.4 * math.sin(self.t * 3 + k), 1.1 * math.sin(a)])
-            r.sphere(sp, 0.09, (200, 140, 255))
+                if math.hypot(c[0] - eye[0], c[2] - eye[2]) < 80:
+                    self.draw_shards(r, c, self.shards[i], (120, 225, 255), self.crystal_glow, False)
+                    self.crystal_fx[i].draw(r)
+        self.pollen.draw(r)
+        self.draw_volumar(r, eye)
         # Vorax 3D: pose da animação esquelética, interpolada entre dois quadros-chave
         if self.dragon is not None:
             d = self.dragon
@@ -2119,20 +3642,28 @@ class Fase9(Phase):
                     self._flash_cols[self.vorax_lv] = [(min(255, c[0] + 120), min(255, c[1] + 60), min(255, c[2] + 60))
                                                        for c in cols]
                 cols = self._flash_cols[self.vorax_lv]
-            r.mesh(v, faces, Md, (90, 60, 50), colors=cols, cull=True)
+            if not (self.seal_t is not None and self.seal_t > 3.2):
+                r.mesh(v, faces, Md, (90, 60, 50), colors=cols, cull=True)
             if self.state == 'battle':            # o último cristal pulsa no peito de Vorax
                 hv = self.vorax.pose('hi', d['anim'], d['at'])[0][self.vorax_heart]
                 heart = (Md @ np.append(hv, 1.0))[:3]
                 r.sphere(heart, 0.5 + 0.14 * math.sin(self.t * 7), (130, 235, 255), layer=1.02)
             sh = self.shadow_box
-            r.mesh(sh[0], sh[1], cg.T3(d['p'][0], 0.07, d['p'][2]) @ cg.Ry(d['yaw'] + 90), (52, 92, 46),
-                   layer=0.6, light=False)
+            if self.seal_t is None:
+                r.mesh(sh[0], sh[1], cg.T3(d['p'][0], 0.07, d['p'][2]) @ cg.Ry(d['yaw'] + 90), (52, 92, 46),
+                       layer=0.6, light=False)
         self.draw_decor(r, eye)
         self.draw_restore(r, eye)
+        if self.portal is not None and self.state == 'restore':
+            self.portal.draw(r, MDL.load('rocks'))
         for b in self.bolts:
             r.sphere(b['p'], 0.22, (140, 220, 255))
         for fb in self.fires:
-            r.sphere(fb['p'], 0.6, (255, 120, 30))
+            r.sphere(fb['p'], 0.9 if fb.get('splash') else 0.6, (255, 120, 30))
+        self.draw_spells(r)
+        self.draw_cut_fx(r)
+        self.draw_seal(r)
+        self.draw_hazards(r)
         try:
             r.render(surf)
         except Exception as e:                   # falha da GPU no meio do jogo: segue no software
@@ -2140,6 +3671,8 @@ class Fase9(Phase):
                 raise
             self.fallback_software(e)
         self.draw_labels(surf)
+        if self.state == 'limbo':
+            self.draw_vision(surf)
         if self.ritual is not None:
             self.ritual.draw_ui(surf)
         if self.dragon is not None and self.dragon['flash'] > 0:
@@ -2147,32 +3680,48 @@ class Fase9(Phase):
             fl.fill((255, 255, 255, 30))
             surf.blit(fl, VIEW.topleft)
         self.draw_hud(surf)
+        self.draw_flash(surf)
+
+    def draw_hazards(self, r):
+        """Chão em chamas (disco brasa que pulsa e escurece no fim) e alvos dos meteoros: um anel fixo do
+        tamanho da explosão e outro que fecha até ele - quando os dois se encontram, o meteoro cai."""
+        dv, df = self.disc
+        for bn in self.burns:
+            k = min(1.0, bn['t'] / 0.6) * (0.85 + 0.15 * math.sin(self.t * 11 + bn['p'][0]))
+            col = (int(70 + 170 * k), int(30 + 70 * k), int(12 + 8 * k))
+            M = cg.T3(bn['p'][0], bn['p'][1] + 0.06, bn['p'][2]) @ cg.S3(bn['r'], 1, bn['r'])
+            r.mesh(dv, df, M, col, light=False, cull=False, layer=0.62)
+        for w in self.warns:
+            u = 1 - w['t'] / w['max']
+            c = w['p'] + np.array([0, 0.12, 0])
+            for rad, col in ((2.8, (255, 60, 40)), (2.8 + 6.0 * (1 - u), (255, 190, 60))):
+                pts = [c + np.array([rad * math.cos(a), 0, rad * math.sin(a)])
+                       for a in np.linspace(0, 2 * math.pi, 25)]
+                for a, b in zip(pts, pts[1:]):
+                    r.line(a, b, col, 3)
 
     def draw_restore(self, r, eye):
         """Altares, obelisco, marca, fogo de Vorax, sombras planares e o que o ritual aberto desenhar."""
         if self.shadow_mesh is not None:
             v, fs = self.shadow_mesh
             r.mesh(v, fs, None, (34, 62, 30), layer=0.42, light=False, cull=False)
-        r.mesh(self.obelisk_mesh[0], self.obelisk_mesh[1], cg.T3(*self.obelisk_pos), (196, 190, 176))
-        self.draw_shrines(r, eye)
+        r.mesh(self.obelisk_mesh[0], self.obelisk_mesh[1], cg.T3(*self.obelisk_pos), (196, 190, 176),
+               colors=self.obelisk_cols)
         self.draw_villagers(r, eye)
         if self.state == 'epilogue':
             for em in self.fireworks:
                 em.draw(r)
-        if self.state not in ('restore', 'epilogue'):
+        if self.state not in ('restore', 'epilogue', 'limbo'):
             return
-        self.draw_magic_circles(r, eye)
-        for em in self.circle_fx.values():
-            em.draw(r)
-        for k, (x, z) in ALTAR_POS.items():
-            col = ALTAR_COL[k]
-            y = SHRINE_H + 1.95 + 0.2 * math.sin(self.t * 2 + x)
-            if k in self.restored:
-                r.line((x, SHRINE_H + 1.0, z), (x, 40, z), col, 3)
-            Mc = cg.T3(x, y, z) @ cg.Ry(self.t * 80) @ cg.S3(0.45, 0.55, 0.45)
-            r.mesh(self.octa[0], self.octa[1], Mc, col, light=False, outline=(255, 255, 255))
-        r.mesh(self.ring_mesh[0], self.ring_mesh[1], cg.T3(self.marker[0], 0.05, self.marker[2]), (250, 210, 90),
-               layer=0.6, light=False)
+        if self.state == 'limbo':
+            # visão de um ritual a partir do Limbo: o mundo real ainda tem o fogo de Vorax e o que o
+            # ritual desenha (o castelo de Bézia, o jato de Origo...) - sem os círculos dos santuários antigos
+            if self.ritual is not None and self.ritual.key == 'luz':
+                r.mesh(self.ring_mesh[0], self.ring_mesh[1], cg.T3(self.marker[0], 0.05, self.marker[2]),
+                       (250, 210, 90), layer=0.6, light=False)
+        else:
+            r.mesh(self.ring_mesh[0], self.ring_mesh[1], cg.T3(self.marker[0], 0.05, self.marker[2]),
+                   (250, 210, 90), layer=0.6, light=False)
         for f in self.vfires:
             if math.hypot(f['p'][0] - eye[0], f['p'][2] - eye[2]) < 90:
                 for em in f['em']:
@@ -2182,6 +3731,8 @@ class Fase9(Phase):
 
     def draw_labels(self, surf):
         """Nomes dos reinos achatados flutuando sobre eles (projeção de um ponto 3D)."""
+        if self.cut is not None:
+            return
         for kg in self.kingdoms:
             x, z = kg['c']
             dist = math.hypot(x - self.pos[0], z - self.pos[2])
@@ -2197,6 +3748,15 @@ class Fase9(Phase):
                 text(surf, name, (s[0], s[1]), 18, (255, 240, 200), center=True)
 
     def draw_hud(self, surf):
+        if self.cut is not None:                  # cutscene: faixas pretas de cinema, sem HUD
+            bar = int(VIEW.h * 0.11)
+            pygame.draw.rect(surf, (0, 0, 0), (0, VIEW.y, W, bar))
+            pygame.draw.rect(surf, (0, 0, 0), (0, VIEW.bottom - bar, W, bar))
+            return
+        if self.seal_ready():
+            k = 0.6 + 0.4 * math.sin(self.t * 5)
+            text(surf, 'E  -  SELAR VORAX NO ÚLTIMO CRISTAL', (W // 2, VIEW.bottom - 90), 24,
+                 tuple(int(v * k + 255 * (1 - k)) for v in C['gold']), center=True)
         cx, cy = VIEW.center
         pygame.draw.circle(surf, (255, 255, 255), (cx, cy), 10, 1)
         pygame.draw.line(surf, (255, 255, 255), (cx - 16, cy), (cx - 5, cy))
@@ -2241,22 +3801,31 @@ class Fase9(Phase):
             elif v is not None and not (self.dialog and self.dialog.active):
                 text(surf, f'[E] Conversar com {self.near_villager()["name"]}', (W // 2, VIEW.centery + 60), 22,
                      C['gold'], center=True)
-        elif self.state == 'restore' and self.ritual is None:
-            names = {'forma': 'Forma', 'agua': 'Água', 'luz': 'Luz'}
-            st = '   '.join(f'{names[k]}: {"feito" if k in self.restored else "pendente"}' for k in ('forma', 'agua', 'luz'))
-            text(surf, f'Restauração de Planícia ({len(self.restored)}/3)  -  {st}', (W // 2, 56), 20, C['parch'], center=True)
-            k = self.near_altar()
-            if not k and self.near_villager() is not None and not (self.dialog and self.dialog.active):
-                text(surf, f'[E] Conversar com {self.near_villager()["name"]}', (W // 2, VIEW.centery + 60), 22,
-                     C['gold'], center=True)
-            if k:
-                nm = {'forma': 'Ritual da Forma (modificadores)', 'agua': 'Ritual da Água (partículas)',
-                      'luz': 'Ritual da Luz (iluminação e sombra)'}[k]
-                text(surf, f'[E] {nm}', (W // 2, VIEW.centery + 60), 22, C['gold'], center=True)
+        elif self.state == 'restore' and self.ritual is None and self.portal is not None:
+            text(surf, 'Entre no portal para o Limbo', (W // 2, 56), 20, C['parch'], center=True)
+        elif self.state == 'limbo' and self.ritual is None:
+            n = len(self.restored)
+            st = '  '.join(f'{g["god"]} {"(desperta)" if g["key"] in self.restored else "(...)"}' for g in LB.GODS)
+            text(surf, f'Limbo - armas despertas: {n}/5', (W // 2, 50), 20, C['parch'], center=True)
+            text(surf, st, (W // 2, 74), 15, C['dim'], center=True)
+            busy = self.dialog and self.dialog.active
+            k = self.limbo.near_altar(self.pos)
+            msg = None
+            if self.limbo.near_book(self.pos) and not self.limbo.book:
+                msg = '[E] Ler "A Arte dos Geômetras"'
+            elif k is not None and not self.limbo.book:
+                msg = f'[E] Tocar a arma de {LB.BY_KEY[k]["god"]}'
+            elif k is not None and k not in self.restored:
+                g = LB.BY_KEY[k]
+                msg = f'[E] Altar de {g["god"]}: {g["arma"]} ({g["topic"]})'
+            elif self.limbo.portal_back is not None:
+                msg = 'O portal de volta está aberto na borda sul da ilha'
+            if msg and not busy:
+                text(surf, msg, (W // 2, VIEW.centery + 60), 22, C['gold'], center=True)
         elif self.state == 'explore':
             text(surf, f'Absorva os Cristais Dimensionais para desfazer o feitiço ({sum(self.got)}/3) - siga os feixes de luz',
                  (W // 2, 56), 20, C['parch'], center=True)
-        if self.ritual is None:
+        if self.ritual is None and self.state != 'limbo':
             self.draw_minimap(surf)
         if not self.game.driver and self.ritual is None:
             tip = 'Mouse: olhar   W/A/S/D: andar   Clique/ESPAÇO: raio   M: soltar mouse' if self._grabbed else \
@@ -2324,11 +3893,9 @@ class Fase9(Phase):
         if self.state == 'epilogue':
             pygame.draw.circle(surf, (200, 140, 255), m(self.volumar_pos[0], self.volumar_pos[2]), 4)
         if self.state == 'restore':
-            for k, (x, z) in ALTAR_POS.items():
-                if k not in self.restored:
-                    pygame.draw.circle(surf, ALTAR_COL[k], m(x, z), 4 + int(1.5 * (math.sin(self.t * 4) > 0)))
-                else:
-                    pygame.draw.circle(surf, ALTAR_COL[k], m(x, z), 4, 1)
+            if self.portal is not None:
+                pygame.draw.circle(surf, (200, 140, 255), m(self.portal.p[0], self.portal.p[2]),
+                                   5 + int(2 * (math.sin(self.t * 4) > 0)))
             for f in self.vfires:
                 if f['hp'] > 0:
                     pygame.draw.circle(surf, (250, 120, 40), m(f['p'][0], f['p'][2]), 3)
@@ -2338,6 +3905,13 @@ class Fase9(Phase):
         pygame.draw.line(surf, C['gold'], p, tip, 2)
         pygame.draw.circle(surf, C['gold'], p, 4)
         surf.set_clip(clip)
+
+
+def seg_dist(p, a, b):
+    """Distância do ponto p ao segmento ab: projeta p na reta (t = (p-a)·(b-a)/|b-a|²) e limita t a [0, 1]."""
+    ab = b - a
+    t = max(0.0, min(1.0, float(np.dot(p - a, ab)) / max(float(np.dot(ab, ab)), 1e-9)))
+    return float(np.linalg.norm(p - (a + ab * t)))
 
 
 def nang(a):

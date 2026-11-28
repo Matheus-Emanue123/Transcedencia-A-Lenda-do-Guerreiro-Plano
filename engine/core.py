@@ -187,6 +187,8 @@ class PauseMenu:
         y += 66
         self.buttons.append(Button((x, y, bw, bh), 'Menu principal', self.to_menu, size=22))
         pygame.mixer.music.pause()
+        audio.get().stop_positional()          # chafarizes e braseiros se calam (voltam sozinhos ao continuar)
+        audio.get().stop_loop()                # sons contínuos (sopro de Vorax...) também
         pygame.event.set_grab(False)
         pygame.mouse.set_visible(True)
         audio.sfx('book_open')

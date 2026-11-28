@@ -34,14 +34,17 @@ CREDITOS = (
     " • Dragão Vorax: Cethiel - 'Dragon - Fully Animated' (CC0) - OpenGameArt.org\n"
     " • Músicas (CC0, OpenGameArt.org): RandomMind ('Kings Feast', 'The Bard's Tale', 'The Old Tower Inn', "
     "'Medieval Exploration', 'Market Day', 'Rejoicing'), cesisco ('Fantasy Choir'), legoluft ('Atmospheric Puzzles') "
-    "e cynicmusic ('Dramatic Boss Encounter'); abertura: Trevor Lentz ('Of Stone', CC-BY 4.0).\n"
+    "e cynicmusic ('Dramatic Boss Encounter', 'Sirens in Darkness'); abertura: Trevor Lentz ('Of Stone', CC-BY 4.0).\n"
     " • Efeitos sonoros (CC0): Kenney (RPG Audio, Impact, Interface, UI Audio, Music Jingles, Digital Audio, "
-    "Sci-fi Sounds) e OpenGameArt: rubberduck, Julien Matthey, AntumDeluge, Almitory, Ogrebane, IgnasD, "
-    "themightyglider, VishwaJai, StarNinjas, Darsycho, Thimras, isaiah658, JaggedStone, SketchMan3, pyranostudios, eugeneloza e Nocturnal_Vanguard (sussurros).\n"
+    "Sci-fi Sounds) e OpenGameArt: untamedpixels (150 Combat SFX: lentikula, Kenney, Kronbits, CoMiGo), trazzz123, rubberduck, Julien Matthey, AntumDeluge, Almitory, Ogrebane, IgnasD, "
+    "themightyglider, VishwaJai, StarNinjas, Darsycho, Thimras, isaiah658, JaggedStone, SketchMan3, pyranostudios, PagDev (fogo dos braseiros), eugeneloza e Nocturnal_Vanguard (sussurros); "
+    "água dos chafarizes - HippoDevelopment ('Running Water', CC-BY 3.0, OpenGameArt).\n"
     " • Vorax 3D: MattBas - 'Simple 3D Dragon Model' (CC-BY-SA 4.0, OpenGameArt.org), recolorido e com animações novas.\n"
-    " • Modelos 3D (CC0): Volumar - Quaternius (RPG Characters); "
-    "castelo, moinho, casas e montanhas - Kay Lousberg (KayKit Medieval Builder Pack); árvores e arbustos - "
-    "Quaternius (via Poly Pizza); aldeões animados - Kenney (Mini Characters); santuários - City Building Game Art (Magic Summoning Circle) e Kenney (Castle Kit, Graveyard Kit).\n"
+    " • Modelos 3D (CC0): Volumar - Quaternius (RPG Characters; versão animada: 'Animated Wizard', CC-BY, Poly Pizza); "
+    "castelo, torres, moinho, casas, poço, flores, pedras e vitórias-régias - Kenney (Castle Kit, Fantasy Town Kit, "
+    "Nature Kit); montanhas e nuvens - Quaternius (Poly Pizza); cristais - iPoly3D ('Crystal', Poly Pizza); chapéu do Volumar - Poly by Google "
+    "('Wizard hat', CC-BY 3.0, Poly Pizza); árvores e arbustos - "
+    "Quaternius (via Poly Pizza); armas dos deuses - Quaternius, iPoly3D (CC0), Zsky, jeremy e Chris Lee (CC-BY, Poly Pizza); aldeões animados - Kenney (Mini Characters); santuários - City Building Game Art (Magic Summoning Circle) e Kenney (Castle Kit, Graveyard Kit).\n"
     " • Estátuas de Anúbis: Zach Miller - 'Anubis Statue' (CC-BY 3.0, Poly Pizza). Círculo mágico: gfroad - "
     "'teleport circle' (CC0, OpenGameArt.org). Narração da abertura: voz 'Eliel' (ElevenLabs).\n"
     " • Fontes: MedievalSharp (Wojciech Kalinowski) e Press Start 2P (CodeMan38) - SIL Open Font License\n"
@@ -426,7 +429,7 @@ class Menu(Scene):
                     self._draw_faded_button(surf, b, k, dy=24 * (1 - k))
             k = self._ease((self.intro - self.BTN_T - len(self.buttons) * self.BTN_STEP) / self.BTN_D)
             if k > 0:
-                img = font(16).render('Trabalho Final de Computação Gráfica - UFCI-MG', True, C['dim'])
+                img = font(16).render('Trabalho Final de Computação Gráfica - UFCI  -MG', True, C['dim'])
                 img.set_alpha(int(255 * k))
                 surf.blit(img, img.get_rect(center=(W // 2, H - 26)))
         elif self.mode == 'select':

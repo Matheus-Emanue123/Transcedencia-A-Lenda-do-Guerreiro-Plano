@@ -356,6 +356,101 @@ void main() {                 // Fase9.draw_sky: faixas de 4 px a partir do hori
 """
 
 
+# Água dos lagos (Fase IX): sombreada POR PIXEL. A malha é plana; o que dá forma às ondas é a normal,
+# calculada no fragment shader como a derivada de uma soma de ondas senoidais direcionais (a parte da
+# normal das ondas de Gerstner) mais ondulações finas de ruído. Com ela: Fresnel (Schlick) entre a cor do
+# fundo e o reflexo do céu, brilho do Sol (Blinn-Phong), cáusticas no raso e espuma animada na margem.
+WATER_VS = "#version 330\n" + COMMON + """
+in vec3 in_pos;
+in float in_u;                // 0 = centro do lago (fundo) .. 1 = margem
+out vec3 v_world;
+out float v_u;
+out float v_depth;
+void main() {
+    v_world = in_pos;
+    v_u = in_u;
+    v_depth = -(u_view * vec4(in_pos, 1.0)).z;
+    gl_Position = u_vp * vec4(in_pos, 1.0);
+}
+"""
+
+WATER_FS = "#version 330\n" + COMMON + """
+uniform vec3 u_eye;
+uniform vec3 u_light;
+uniform float u_time;
+uniform vec3 u_sky_top;       // 0..255
+uniform vec3 u_deep;
+uniform vec3 u_shallow;
+in vec3 v_world;
+in float v_u;
+in float v_depth;
+out vec4 f_color;
+
+float hash(vec2 p) {          // hash sem seno (D. Hoskins): sin() com argumento grande perde precisão
+    vec3 q = fract(vec3(p.xyx) * 0.1031);   // em float32 e o ruído vira quadrados
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+float vnoise(vec2 p) {        // ruído de valor com interpolação suave
+    vec2 i = floor(p), f = fract(p);
+    vec2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), w.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), w.x), w.y);
+}
+// altura h(p) = A·sin(k·(d·p) - w·t)  ->  gradiente = A·k·cos(...)·d ; normal = (-dh/dx, 1, -dh/dz)
+vec2 wave(vec2 p, vec2 d, float k, float a, float w) {
+    vec2 dn = normalize(d);
+    return dn * (a * k * cos(k * dot(dn, p) - w * u_time));
+}
+void main() {
+    vec2 p = v_world.xz;
+    // ondas longas + ondulações curtas; as curtas somem com a distância (senão viram chuvisco na tela)
+    float fine = 1.0 - smoothstep(10.0, 45.0, v_depth);
+    vec2 g = wave(p, vec2(1.0, 0.35), 0.45, 0.07, 0.9)
+           + wave(p, vec2(-0.6, 1.0), 0.70, 0.05, 1.2)
+           + wave(p, vec2(0.25, -1.0), 1.30, 0.025, 1.8)
+           + wave(p, vec2(-1.0, -0.4), 2.10, 0.014, 2.4)
+           + fine * (wave(p, vec2(0.8, 0.9), 3.40, 0.008, 3.3)
+                   + wave(p, vec2(-0.3, 0.95), 4.90, 0.005, 4.1)
+                   + wave(p, vec2(0.95, -0.2), 6.70, 0.0035, 5.0)
+                   + wave(p, vec2(-0.7, -0.7), 8.90, 0.0025, 6.2));
+    float calm = 1.0 - 0.55 * smoothstep(0.75, 1.0, v_u);       // a margem é mais calma
+    vec3 n = normalize(vec3(-g.x * calm, 1.0, -g.y * calm));
+
+    vec3 vd = normalize(u_eye - v_world);
+    float ndv = clamp(dot(n, vd), 0.0, 1.0);
+    // fundo: azul profundo no meio, turquesa no raso, com a borda da faixa rasa irregular
+    float sh = smoothstep(0.35, 1.0, v_u + 0.10 * (vnoise(p * 0.35) - 0.5));
+    vec3 body = mix(u_deep, u_shallow, sh);
+    body *= 0.86 + 0.28 * clamp(dot(n, u_light), 0.0, 1.0);
+    // cáusticas: o Sol focado pelas ondas no fundo raso
+    float ca = vnoise(p * 1.6 + vec2(u_time * 0.5, -u_time * 0.3)) * vnoise(p * 1.9 - vec2(u_time * 0.4, u_time * 0.45));
+    body += vec3(40.0, 52.0, 44.0) * smoothstep(0.30, 0.55, ca) * sh * (1.0 - u_dim);
+
+    // reflexo do céu na direção refletida: horizonte (cor da névoa) -> topo do céu
+    vec3 r = reflect(-vd, n);
+    vec3 sky = mix(u_fog_color, u_sky_top, pow(clamp(r.y, 0.0, 1.0), 0.55));
+    float fres = clamp((0.02 + 0.98 * pow(1.0 - ndv, 5.0)) * 1.15, 0.0, 0.92);   // Schlick (água: F0 = 0,02)
+    vec3 col = mix(body, sky, fres);
+
+    // Sol: cintilação forte e estreita + halo largo (Blinn-Phong)
+    vec3 hv = normalize(vd + u_light);
+    float nh = clamp(dot(n, hv), 0.0, 1.0);
+    col += vec3(255.0, 246.0, 220.0) * (pow(nh, 900.0) * 6.0 + pow(nh, 90.0) * 0.35) * (1.0 - u_dim);
+
+    // espuma: faixa da margem recortada por ruído em movimento e uma linha fina junto à areia
+    float fn = vnoise(p * 1.3 + vec2(0.0, u_time * 0.25)) * 0.6 + vnoise(p * 3.1 - u_time * 0.4) * 0.4;
+    float band = smoothstep(0.86, 0.985, v_u + 0.06 * sin(u_time * 1.3 + fn * 6.0));
+    float foam = band * smoothstep(0.45, 0.62, fn) + smoothstep(0.975, 1.0, v_u) * 0.8;
+    col = mix(col, vec3(238.0, 246.0, 248.0), clamp(foam, 0.0, 0.9));
+
+    col = min(col, vec3(255.0));
+    if (u_dim > 0.0) col = dimmed(col);
+    float fog = clamp((v_depth - u_fog.x) / (u_fog.y - u_fog.x), 0.0, u_fog.z);
+    f_color = vec4(mix(col, u_fog_color, fog) / 255.0, 1.0);
+}
+"""
+
+
 def _fan(faces):
     """Faces de 3 ou mais vértices -> triângulos em leque (0, j, j+1), agrupados por tamanho de face.
     Devolve (índices dos triângulos (T, 3), face de cada triângulo, grupos (k, faces do grupo, matriz F))."""
@@ -509,6 +604,8 @@ class GPURenderer3D(Renderer3D):
         self.p_sprite = ctx.program(vertex_shader=SPRITE_VS, fragment_shader=SPRITE_FS)
         self.p_line = ctx.program(vertex_shader=LINE_VS, geometry_shader=LINE_GS, fragment_shader=LINE_FS)
         self.p_sky = ctx.program(vertex_shader=SKY_VS, fragment_shader=SKY_FS)
+        self.p_water = ctx.program(vertex_shader=WATER_VS, fragment_shader=WATER_FS)
+        self.water_meshes = {}        # id(verts) -> buffers da malha de um lago
         _set(self.p_mesh, 'u_tri_col', 0)
         _set(self.p_mesh, 'u_tri_geo', 1)
         _set(self.p_grass, 'u_tri_col', 0)
@@ -766,6 +863,7 @@ class GPURenderer3D(Renderer3D):
         self.lines = []
         self.outlines = []
         self.draw_grass = None
+        self.waters = []
         self._pool_slot = {}
         self.frame += 1
 
@@ -780,6 +878,20 @@ class GPURenderer3D(Renderer3D):
 
     def grass_draw(self, t, rng):
         self.draw_grass = (t, rng)
+
+    def water(self, verts, tris, u, t, sky_top, deep, shallow, layer=0.4):
+        """Superfície de água sombreada por pixel (WATER_FS). verts (N x 3), tris (M x 3) e u (N): 0 no centro
+        do lago, 1 na margem. A malha sobe para a GPU uma vez; por quadro só mudam o tempo e as cores."""
+        e = self.water_meshes.get(id(verts))
+        if e is None or e['verts'] is not verts:
+            data = np.column_stack([np.asarray(verts, dtype='f4'), np.asarray(u, dtype='f4')]).astype('f4')
+            vbo = self.ctx.buffer(data.tobytes())
+            ibo = self.ctx.buffer(np.asarray(tris, dtype='u4').tobytes())
+            e = {'verts': verts, 'vbo': vbo, 'ibo': ibo,
+                 'vao': self.ctx.vertex_array(self.p_water, [(vbo, '3f 1f', 'in_pos', 'in_u')], ibo)}
+            self.water_meshes[id(verts)] = e
+        self.waters.append((layer, e, float(t), tuple(float(c) for c in sky_top),
+                            tuple(float(c) for c in deep), tuple(float(c) for c in shallow)))
 
     def mesh(self, verts, faces, model, color, light=True, cull=True, outline=None, layer=1, colors=None,
              fogk=1.0, static=False):
@@ -952,6 +1064,19 @@ class GPURenderer3D(Renderer3D):
                 self.vao_decal.render(mgl.TRIANGLE_STRIP)
                 self.col_atlas.tex.use(0)
         ctx.disable(mgl.CULL_FACE)
+        if self.waters:                              # lagos: opacos, sombreados por pixel
+            pw = self.p_water
+            self._globals(pw)
+            _set(pw, 'u_eye', tuple(float(x) for x in self.eye))
+            _set(pw, 'u_light', tuple(float(x) for x in self.light))
+            for layer, e, t, sky, deep, shallow in self.waters:
+                off = max(0.0, 1.0 - layer) * 4.0
+                ctx.polygon_offset = (off, off)
+                _set(pw, 'u_time', t)
+                _set(pw, 'u_sky_top', sky)
+                _set(pw, 'u_deep', deep)
+                _set(pw, 'u_shallow', shallow)
+                e['vao'].render(mgl.TRIANGLES)
         ctx.polygon_offset = (0.0, 0.0)              # a grama é camada 1 no software: sem deslocamento
         if self.draw_grass is not None and self.grass is not None:
             pg = self.p_grass
@@ -1190,3 +1315,4 @@ class GPURenderer3D(Renderer3D):
         except Exception:
             pass
         self.meshes, self.pool, self.topos, self.textures, self.sprites = {}, {}, {}, {}, {}
+        self.water_meshes = {}

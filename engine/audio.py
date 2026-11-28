@@ -34,7 +34,10 @@ VOL = {
 }
 # intervalo mínimo entre repetições do mesmo som (evita "metralhadora" de cliques)
 THROTTLE = {'ui_scroll': 0.045, 'ui_type': 0.035, 'ui_hover': 0.05, 'pixel': 0.02, 'pixel2': 0.04,
-            'ui_error': 0.15, 'step_grass': 0.12, 'step_stone': 0.12}
+            'ui_error': 0.15, 'step_grass': 0.12, 'step_stone': 0.12,
+            # batalha contra Vorax: magias e impactos que podem disparar em rajada
+            'sp_star': 0.09, 'sp_missile': 0.06, 'sp_hit': 0.05, 'vx_fire_hit': 0.07, 'vx_meteor': 0.05,
+            'vx_stomp': 0.1, 'vx_grunt': 0.25, 'vx_growl': 0.3, 'sp_shield': 0.15}
 
 
 # --------------------------------------------------------------------------
@@ -96,7 +99,7 @@ class Audio:
     MUSIC = {
         'menu': 'menu.mp3', 'fase1': 'fase1.mp3', 'fase2': 'fase2.mp3', 'fase3': 'fase3.mp3',
         'fase4': 'fase4.mp3', 'fase6': 'fase6.mp3', 'fase7': 'fase7.ogg', 'fase9': 'fase9.mp3',
-        'boss': 'boss.wav', 'ending': 'ending.mp3',
+        'boss': 'boss.wav', 'ending': 'ending.mp3', 'limbo': 'limbo.mp3',
         'abertura': 'abertura.ogg',      # Trevor Lentz - 'Of Stone (Strings Loop)' (CC-BY 4.0)
     }
 
@@ -116,12 +119,14 @@ class Audio:
             if not pygame.mixer.get_init():
                 pygame.mixer.init(SR, -16, 2, 512)
             pygame.mixer.set_num_channels(32)
-            pygame.mixer.set_reserved(3)          # 0, 1 = ambiente   2 = loop contínuo
+            pygame.mixer.set_reserved(6)          # 0, 1 = ambiente   2 = loop contínuo   3-5 = fontes no mundo
             self.ok = True
         except Exception:
             return
         self.amb_ch = [pygame.mixer.Channel(0), pygame.mixer.Channel(1)]
         self.loop_ch = pygame.mixer.Channel(2)
+        self.pos_free = [pygame.mixer.Channel(i) for i in (3, 4, 5)]
+        self.pos_ch, self.pos_on = {}, {}
         self._load_files()
         self._load_synth()
 
@@ -259,6 +264,35 @@ class Audio:
         elif self.loop_name:
             self.loop_ch.fadeout(250)
             self.loop_name = None
+
+    def positional(self, name, vol, pan=0.0):
+        """Som de uma fonte no mundo 3D, em loop (chafarizes, braseiros): vol (0..1) já vem atenuado pela
+        distância e pan (-1 esquerda .. 1 direita) pela direção da fonte em relação à câmera. O panorama é
+        feito com volumes diferentes por canal (L, R). Segue o volume de 'Ambiente' das Configurações."""
+        if not self.ok or name not in self.groups:
+            return
+        v = self.amb_vol() * max(0.0, min(1.0, vol))
+        ch = self.pos_ch.get(name)
+        if v < 0.003:
+            if ch is not None and self.pos_on.get(name):
+                ch.fadeout(400)
+                self.pos_on[name] = False
+            return
+        if ch is None:
+            if not self.pos_free:
+                return
+            ch = self.pos_ch[name] = self.pos_free.pop(0)
+        if not self.pos_on.get(name):
+            ch.play(self.groups[name][0], loops=-1, fade_ms=500)
+            self.pos_on[name] = True
+        pan = max(-1.0, min(1.0, pan))
+        ch.set_volume(v * min(1.0, 1.0 - pan), v * min(1.0, 1.0 + pan))
+
+    def stop_positional(self):
+        if self.ok:
+            for name, ch in self.pos_ch.items():
+                ch.fadeout(300)
+                self.pos_on[name] = False
 
     def stop_loop(self):
         if self.ok:

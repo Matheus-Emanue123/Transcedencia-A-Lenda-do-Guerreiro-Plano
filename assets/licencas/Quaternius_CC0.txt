@@ -7,3 +7,10 @@ Modelos 3D de Quaternius (https://quaternius.com), obtidos em https://poly.pizza
 
 Licença: Creative Commons Zero (CC0 1.0) - domínio público
 https://creativecommons.org/publicdomain/zero/1.0/
+
+---------------------------------------------------------------------------
+Animated Wizard - Quaternius (https://poly.pizza/m/kttbFvCl2C)
+Licença indicada no Poly Pizza: Creative Commons Attribution (CC-BY) - https://creativecommons.org/licenses/by/3.0/
+Mesmo personagem do pacote RPG Characters, com esqueleto e animações.
+Original: assets/models/src/volumar_wizard.glb
+Adaptação: manto tingido de roxo e poses pré-calculadas por tools/bake_gltf.py -> assets/models/volumar_anim.npz

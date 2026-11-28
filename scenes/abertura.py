@@ -646,7 +646,7 @@ class Abertura(Scene):
             if name == 'pine' and abs(x) < 2.2 and abs(z) < 2.2:
                 continue
             m = MDL.load(name)
-            if name != 'castle' and m.lod is not None:
+            if m.lod is not None:
                 m = m.lod                         # versão simplificada: num traço de tinta não faz falta
             cols = [(int(c[0] * .299 + c[1] * .587 + c[2] * .114),) * 3 for c in m.cols]   # tons de cinza
             self.kingdom.append((m, cols, cg.T3(x, 0, z) @ cg.Ry(rot) @ cg.S3(s, s, s)))

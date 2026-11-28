@@ -1,0 +1,30 @@
+Cenário da Fase IX (mundo 3D) - modelos baixados, montados e simplificados por tools/bake_cenario.py
+Originais em assets/models/src/cenario (com o License.txt de cada pacote da Kenney)
+
+Kenney (www.kenney.nl) - licença CC0 1.0 (domínio público)
+ - Castle Kit 2.0 (https://opengameart.org/content/castle-kit): fortaleza de Volumar, torres de vigia,
+   moinho (torre redonda) e anel de pedra do poço
+ - Fantasy Town Kit 2.0 (https://opengameart.org/content/fantasy-town-kit): paredes, telhados e chaminés das
+   casas, postes e telhado do poço, pás do moinho
+ - Nature Kit 2.1 (https://opengameart.org/content/nature-kit): canteiros de flores, grupos de pedras e
+   vitórias-régias dos lagos
+ - Column Thin (https://poly.pizza/m/mLfz7vks6c): gnômon do relógio de sol (Ritual da Luz)
+
+Quaternius (https://quaternius.com) - licença CC0 1.0, obtidos em Poly Pizza
+ - Mountains (https://poly.pizza/m/w9VBrh7Nz0): montanhas do horizonte (neve recolorida pela altura)
+ - Cloud (https://poly.pizza/m/KdFNOVn1Gf): nuvens
+
+iPoly3D - "Crystal" (https://poly.pizza/m/wkuYn6x3UL), licença CC0 1.0 (domínio público)
+ Cristais Dimensionais, fragmentos em órbita e cristais dos altares: prisma hexagonal, recolorido
+
+Poly by Google - "Wizard hat" (https://poly.pizza/m/7VVumyY7L_u)
+ Licença Creative Commons Attribution 3.0 (CC-BY 3.0): https://creativecommons.org/licenses/by/3.0/
+ Chapéu do Volumar, tingido de roxo e simplificado (768 -> 260 faces)
+
+Sons ambientes posicionais (chafarizes e braseiros) - preparados por tools/bake_sons.py
+ - PagDev, "Fireplace Sound loop" (https://opengameart.org/content/fireplace-sound-loop), licença CC0 1.0
+   -> assets/sfx/amb_brazier.wav (trecho de 12 s em loop sem emenda)
+ - HippoDevelopment, "Running Water - background noise"
+   (https://opengameart.org/content/running-water-background-noise)
+   Licença Creative Commons Attribution 3.0 (CC-BY 3.0): https://creativecommons.org/licenses/by/3.0/
+   -> assets/sfx/amb_fountain.wav (trecho de 13 s em loop sem emenda, mono, volume normalizado)

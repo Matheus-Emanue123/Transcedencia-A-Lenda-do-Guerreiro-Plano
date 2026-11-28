@@ -1,0 +1,16 @@
+Armas dos deuses antigos e o livro "A Arte dos Geômetras" (Limbo, fim da Fase IX)
+Modelos baixados do Poly Pizza (https://poly.pizza), originais em assets/models/src/limbo/*.glb,
+convertidos por:  python tools/bake_gltf.py armas   ->  assets/models/arma_*.npz e livro_geometras.npz
+
+- Cajado da Centelha (Origo): "Staff" - Quaternius - CC0 - https://poly.pizza/m/PnGRvO4Lwd
+- Arco do Horizonte (Lineia): "Enchanted Bow" - Zsky - CC-BY 3.0 - https://poly.pizza/m/9j2Tcybxue
+- Pincel (Croma): "Paint brush" - jeremy - CC-BY 3.0 - https://poly.pizza/m/5Q3oOgvaZUR
+- Prisma (Croma): "Crystal" - iPoly3D - CC0 - https://poly.pizza/m/wkuYn6x3UL
+- Adaga Dupla Curva (Bézia): "Dagger" - Quaternius - CC0 - https://poly.pizza/m/kSMpR711Y2
+- Espada Solar (Lúmen): "Sword Gold" - Chris Lee - CC-BY 3.0 - https://poly.pizza/m/4PycMjNjYIi
+- A Arte dos Geômetras: "Open Book" - Quaternius - CC0 - https://poly.pizza/m/1A07aI9j2d
+
+CC0: https://creativecommons.org/publicdomain/zero/1.0/
+CC-BY 3.0: https://creativecommons.org/licenses/by/3.0/
+Adaptações: rotação para a vertical, escala e simplificação (erro quádrico); o pentagrama das páginas do livro é uma
+textura gerada em código (scenes/fase9_limbo.py).

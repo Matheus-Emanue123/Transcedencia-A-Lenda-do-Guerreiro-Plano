@@ -1,18 +1,23 @@
 """
 fase9_rituais.py - A Restauração de Planícia (fim da Fase IX).
 
-Vorax caiu, mas o último sopro dele deixou três marcas no mundo. Cada marca é
-desfeita por um ritual que aplica um conceito da disciplina:
+Com Vorax selado, as cinco Artes dos deuses antigos ficaram sem dono e Planícia entrou em caos. No Limbo
+(fase9_limbo.py), cada altar guarda a arma de um deus e um ritual que aplica um conceito da disciplina; o
+ritual abre como uma VISÃO do mundo real e o efeito acontece em Planícia:
 
-  * Ritual da Forma (Modificadores, aula 24): desamassar o Castelo de Planícia
-    desfazendo a pilha de modificadores do feitiço - inversos na ORDEM CONTRÁRIA.
-  * Ritual da Água (Sistemas de Partículas, aula 25): configurar um emissor de
-    água (direção, velocidade, tempo de vida, taxa) para apagar o fogo de Vorax.
-  * Ritual da Luz (Iluminação e Sombra, aula 26): reconstruir o modelo de Phong
-    e posicionar o sol para a sombra do obelisco cair sobre a marca.
+  * Origo, Ponto - Cajado da Centelha (Sistemas de Partículas, aula 25): configurar um emissor de água
+    (direção, velocidade, tempo de vida, taxa) para apagar o fogo de Vorax na Fazenda Plana.
+  * Lineia, Reta - Arco do Horizonte (Raios e reflexão): mirar a flecha e girar espelhos (P(t) = O + t·d,
+    r = d - 2(d·n)n) até o cristal-alvo; os caminhos de Planícia voltam.
+  * Croma, Cor - Pincel e Prisma (Modelos de cor RGB e HSV): converter os pigmentos de HSV para RGB e
+    misturar a luz no prisma; as cores voltam.
+  * Bézia, Curva - Adaga Dupla Curva (Modificadores, aula 24): desamassar o Castelo de Planícia desfazendo
+    a pilha de modificadores - inversos na ORDEM CONTRÁRIA.
+  * Lúmen, Luz - Espada Solar (Iluminação e Sombra, aula 26): reconstruir o modelo de Phong e posicionar o
+    sol para a sombra do obelisco cair sobre a marca.
 
-Cada ritual abre um painel à direita (como as outras fases) e leva a câmera até
-o alvo. ESC fecha o ritual; H mostra o pergaminho do conceito.
+Cada ritual abre um painel à direita (como as outras fases) e leva a câmera até o alvo. ESC fecha o ritual;
+H mostra o pergaminho do conceito.
 """
 import math
 import numpy as np
@@ -107,10 +112,10 @@ class RitualForma(Ritual):
         "Escolha o modificador, ajuste o parâmetro (a prévia aparece no castelo e no perfil lateral) e clique em Aplicar."
     )
     intro = [
-        ('Volumar', 'wizard', 'O Ritual da Forma! O feitiço de Vorax é uma PILHA DE MODIFICADORES: ele afinou o Castelo '
-                              'de Planícia (Taper), depois o inclinou (Skew) e por fim o espremeu (Squeeze).'),
-        ('Volumar', 'wizard', 'Para desfazer, aplique os inversos na ORDEM CONTRÁRIA: o último modificador do feitiço é o '
-                              'primeiro a ser desfeito. Quando o castelo voltar à forma, todos os reinos voltam junto.'),
+        ('Eco de Bézia', 'ghost', 'Sou o eco de Bézia, deusa da Curva. Vorax dobrou o mundo com a minha Arte: afinou o '
+                                  'Castelo de Planícia (Taper), depois o inclinou (Skew) e por fim o espremeu (Squeeze).'),
+        ('Eco de Bézia', 'ghost', 'Uma PILHA DE MODIFICADORES se desfaz com os inversos na ORDEM CONTRÁRIA: o último a '
+                                  'entrar é o primeiro a sair. Quando o castelo voltar à forma, todos os reinos voltam junto.'),
     ]
     VORAX = [('taper', -0.8), ('skew', 0.5), ('squeeze', 0.25)]
     TOL = 0.03
@@ -119,7 +124,7 @@ class RitualForma(Ritual):
         super().__init__(sc)
         self.fp = sc.ritual_castle
         m = self.fp['m']
-        mm = m.lod or m
+        mm = sc.full(m)                  # GPU: malha completa; software: a simplificada
         self.faces, self.cols = mm.faces, mm.cols
         self.v0 = mm.verts
         self.H = float(self.v0[:, 1].max())
@@ -254,15 +259,16 @@ class RitualAgua(Ritual):
         "Escolha o foco, ajuste elevação, velocidade, tempo de vida e taxa, e ligue o jato."
     )
     intro = [
-        ('Volumar', 'wizard', 'O Ritual da Água! O fogo de Vorax ainda queima a Fazenda Plana. Daqui do lago você pode '
-                              'lançar um jato d\'água - um SISTEMA DE PARTÍCULAS.'),
-        ('Volumar', 'wizard', 'Cada gota nasce no emissor, voa sob a gravidade e morre quando acaba o tempo de vida. '
-                              'Ajuste elevação e velocidade para o alcance chegar ao foco - e dê às gotas vida suficiente.'),
+        ('Eco de Origo', 'ghost', 'Sou o eco de Origo, deus do Ponto. Toda chama é feita de pontos que nascem, voam e '
+                                  'morrem: um SISTEMA DE PARTÍCULAS. O fogo de Vorax ainda queima a Fazenda Plana.'),
+        ('Eco de Origo', 'ghost', 'Responda com pontos de água. Cada gota nasce no emissor, voa sob a gravidade e morre '
+                                  'quando acaba o tempo de vida: ajuste elevação e velocidade para o alcance chegar ao '
+                                  'foco - e dê às gotas vida suficiente.'),
     ]
-    NOZZLE = np.array([22.0, 0.6, -4.8])
-
     def __init__(self, sc):
         super().__init__(sc)
+        from scenes.fase9_camera import NOZZLE              # na margem do lago, perto da Fazenda Plana
+        self.NOZZLE = np.array([NOZZLE[0], 0.6, NOZZLE[1]])
         self.fires = sc.vfires
         self.sel = 0
         x = PANEL.x + 24
@@ -402,10 +408,10 @@ class RitualLuz(Ritual):
         "obelisco tocar a marca dourada."
     )
     intro = [
-        ('Volumar', 'wizard', 'O Ritual da Luz! O último sopro de Vorax apagou o brilho do Sol: o mundo ficou cinza e plano, '
-                              'só com luz ambiente. Precisamos reconstruir a iluminação de Phong.'),
-        ('Volumar', 'wizard', 'Primeiro, ensine à esfera como o Cristal Solar reflete a luz: ambiente, difusa e especular. '
-                              'Depois, devolva o Sol ao céu - a sombra do obelisco deve apontar para a marca dourada.'),
+        ('Eco de Lúmen', 'ghost', 'Eu sou... o que restou de Lúmen antes de virar dragão. Com Vorax selado, a minha Arte '
+                                  'também dorme: o Sol perdeu o brilho e o mundo ficou plano, só com luz ambiente.'),
+        ('Eco de Lúmen', 'ghost', 'Ensine à esfera como o Cristal Solar reflete a luz - ambiente, difusa e especular. '
+                                  'Depois devolva o Sol ao céu: a sombra do obelisco deve apontar para a marca dourada.'),
     ]
     TARGET = {'ka': 0.15, 'kd': 0.65, 'ks': 0.9, 'e': 5.0}            # n = 2^e = 32
     BASE = (240, 186, 76)
@@ -534,3 +540,353 @@ class RitualLuz(Ritual):
             text(surf, 'vista de cima: obelisco (cinza), marca (anel), sol (amarelo)', (box.x + 8, box.y + 6), 13, C['parch'])
             text_block(surf, 'Dica: a sombra fica do lado OPOSTO ao Sol; Sol mais baixo = sombra mais comprida.',
                        (x, PANEL.y + 588, 430, 40), 15, C['dim'], kind='serif')
+
+
+# =============================================================================
+class RitualCroma(Ritual):
+    key = 'croma'
+    name = 'Ritual da Cor'
+    color = (255, 120, 190)
+    concept_title = 'Modelos de cor: RGB (aditivo) e HSV'
+    concept = (
+        "Um MODELO DE COR descreve cores com números. No RGB, cada cor é uma mistura ADITIVA de luz vermelha, verde e "
+        "azul (0 a 255 cada): R+G = amarelo, G+B = ciano, R+B = magenta, R+G+B = branco. É assim que a tela acende cada "
+        "pixel - e é o que o prisma mostra ao contrário: ele decompõe a luz branca nas suas componentes.\n\n"
+        "O HSV descreve a cor como as pessoas falam dela: MATIZ H (0° a 360°: vermelho 0°, amarelo 60°, verde 120°, "
+        "ciano 180°, azul 240°, magenta 300°), SATURAÇÃO S (0 = cinza, 1 = cor pura) e VALOR V (brilho).\n\n"
+        "HSV -> RGB:  C = V·S ;  H' = H / 60° ;  X = C·(1 - |H' mod 2 - 1|) ;  m = V - C\n"
+        "  (R1, G1, B1) = (C, X, 0) se 0 <= H' < 1 ; (X, C, 0) se 1 <= H' < 2 ; (0, C, X) se 2 <= H' < 3 ;\n"
+        "                 (0, X, C) se 3 <= H' < 4 ; (X, 0, C) se 4 <= H' < 5 ; (C, 0, X) se 5 <= H' < 6\n"
+        "  (R, G, B) = 255·(R1 + m, G1 + m, B1 + m)\n\n"
+        "Os pigmentos perdidos de Planícia estão anotados em HSV. Misture a luz no prisma (R, G, B) até cada pigmento "
+        "igualar o alvo e pinte o mundo de volta."
+    )
+    intro = [
+        ('Eco de Croma', 'ghost', 'Sou o eco de Croma, deusa da Cor. Sem dona, minha Arte se desfaz: Planícia desbota '
+                                  'até virar cinza.'),
+        ('Eco de Croma', 'ghost', 'Meus três pigmentos estão anotados em HSV: matiz, saturação e valor. Mas o prisma só '
+                                  'entende luz: vermelho, verde e azul. Converta cada um e misture a luz certa.'),
+    ]
+    PIGMENTS = [('Ouro do Sol', 45, 0.85, 1.0), ('Céu de Planícia', 205, 0.65, 0.92), ('Verde dos Campos', 110, 0.70, 0.72)]
+    TOL = 16.0
+
+    def __init__(self, sc):
+        super().__init__(sc)
+        x = PANEL.x + 24
+        self.s_r = Slider((x, PANEL.y + 344, 410, 14), 'R (vermelho)', 0, 255, 128, 5, '{:.0f}')
+        self.s_g = Slider((x, PANEL.y + 394, 410, 14), 'G (verde)', 0, 255, 128, 5, '{:.0f}')
+        self.s_b = Slider((x, PANEL.y + 444, 410, 14), 'B (azul)', 0, 255, 128, 5, '{:.0f}')
+        self.paint_b = Button((PANEL.x + 16, PANEL.y + 470, 432, 36), 'Pintar com esta luz (ENTER)', self.paint, 19,
+                              hotkey=pygame.K_RETURN, color=(110, 50, 90))
+        self.widgets = [self.s_r, self.s_g, self.s_b, self.paint_b]
+        self.idx = 0
+
+    @staticmethod
+    def hsv_rgb(h, s, v):
+        """A conversão do conceito, passo a passo (igual ao pergaminho)."""
+        c = v * s
+        hp = (h % 360) / 60.0
+        x = c * (1 - abs(hp % 2 - 1))
+        m = v - c
+        r1, g1, b1 = [(c, x, 0), (x, c, 0), (0, c, x), (0, x, c), (x, 0, c), (c, 0, x)][int(hp) % 6]
+        return tuple(255.0 * (q + m) for q in (r1, g1, b1))
+
+    @staticmethod
+    def rgb_hsv(r, g, b):
+        r, g, b = r / 255.0, g / 255.0, b / 255.0
+        mx, mn = max(r, g, b), min(r, g, b)
+        d = mx - mn
+        if d == 0:
+            h = 0.0
+        elif mx == r:
+            h = 60 * (((g - b) / d) % 6)
+        elif mx == g:
+            h = 60 * ((b - r) / d + 2)
+        else:
+            h = 60 * ((r - g) / d + 4)
+        return h, (0.0 if mx == 0 else d / mx), mx
+
+    def rgb(self):
+        return self.s_r.value, self.s_g.value, self.s_b.value
+
+    def target(self):
+        _, h, s, v = self.PIGMENTS[min(self.idx, 2)]
+        return self.hsv_rgb(h, s, v)
+
+    def dist(self):
+        return math.dist(self.rgb(), self.target())
+
+    def paint(self):
+        if self.done:
+            return
+        d = self.dist()
+        if d < self.TOL:
+            self.idx += 1
+            audio.sfx('sp_star', 1.0)
+            audio.sfx('magic_chime', 0.7)
+            self.sc.croma_paint(self.idx)
+            if self.idx >= 3:
+                self.win('As cores voltaram a Planícia!')
+            else:
+                self.sc.toast(f'{self.PIGMENTS[self.idx - 1][0]} devolvido ao mundo!', C['green'])
+        else:
+            audio.sfx('ui_error')
+            self.sc.toast(f'A luz ainda não iguala o pigmento (distância {d:.0f}, meta < {self.TOL:.0f}).', C['red'])
+
+    def camera(self):
+        from scenes.fase9_camera import CASTLE
+        return CASTLE + np.array([-34.0, 28.0, -60.0]), CASTLE + np.array([0, 2.0, -10.0])
+
+    def draw_ui(self, surf):
+        self.frame(surf, self.name + ' - Pincel e Prisma')
+        x, y0 = PANEL.x + 16, PANEL.y + 44
+        r, g, b = self.rgb()
+        # o prisma: um feixe branco entra, três feixes (R, G, B) saem com a intensidade de cada canal
+        box = pygame.Rect(x, y0, 432, 150)
+        pygame.draw.rect(surf, (12, 10, 18), box, border_radius=6)
+        cx, cy = box.x + 170, box.centery
+        tri = [(cx, cy - 52), (cx - 46, cy + 40), (cx + 46, cy + 40)]
+        pygame.draw.line(surf, (240, 240, 240), (box.x + 10, cy + 6), (cx - 22, cy - 4), 5)
+        for k, (val, col) in enumerate(((r, (255, 60, 60)), (g, (60, 255, 90)), (b, (70, 110, 255)))):
+            end = (box.right - 120, cy - 34 + k * 34)
+            c2 = tuple(int(cc * val / 255) for cc in col)
+            pygame.draw.line(surf, c2, (cx + 20, cy - 2 + k * 6), end, 3 + int(5 * val / 255))
+            text(surf, f'{"RGB"[k]} {val:3.0f}', (end[0] + 6, end[1] - 9), 15, col, kind='mono')
+        pygame.draw.polygon(surf, (60, 70, 100), [(cx, cy - 46), (cx - 39, cy + 35), (cx + 39, cy + 35)])
+        pygame.draw.polygon(surf, (190, 220, 255), tri, 2)
+        # pigmento alvo x luz misturada
+        if self.idx < 3:
+            nm, h, s, v = self.PIGMENTS[self.idx]
+            tr = self.target()
+            text(surf, f'Pigmento {self.idx + 1}/3: {nm}', (x, y0 + 160), 18, C['parch'])
+            text(surf, f'alvo: H = {h}°   S = {s:.2f}   V = {v:.2f}', (x, y0 + 186), 16, C['gold'], kind='mono')
+            pygame.draw.rect(surf, tuple(int(q) for q in tr), (x, y0 + 208, 200, 40), border_radius=6)
+            pygame.draw.rect(surf, (int(r), int(g), int(b)), (x + 232, y0 + 208, 200, 40), border_radius=6)
+            text(surf, 'alvo', (x + 6, y0 + 211), 13, (20, 20, 20))
+            text(surf, 'sua luz', (x + 238, y0 + 211), 13, (20, 20, 20) if (r + g + b) > 300 else (230, 230, 230))
+            hh, ss, vv = self.rgb_hsv(r, g, b)
+            text(surf, f'sua luz em HSV: H = {hh:5.1f}°  S = {ss:.2f}  V = {vv:.2f}', (x, y0 + 254), 15, C['text'],
+                 kind='mono')
+        for w in self.widgets:
+            w.draw(surf)
+        if self.idx < 3:
+            d = self.dist()
+            text(surf, f'distância RGB = |sua luz - alvo| = {d:5.1f}   (meta < {self.TOL:.0f})', (x, PANEL.y + 514), 15,
+                 C['green'] if d < self.TOL else C['dim'], kind='mono')
+        text(surf, 'C = V·S   X = C·(1 - |H/60 mod 2 - 1|)   m = V - C', (x, PANEL.y + 538), 14, C['text'], kind='mono')
+        for k in range(3):
+            done = k < self.idx
+            col = tuple(int(q) for q in self.hsv_rgb(*self.PIGMENTS[k][1:]))
+            pygame.draw.circle(surf, col if done else (50, 46, 56), (x + 20 + k * 40, PANEL.y + 572), 14)
+            pygame.draw.circle(surf, C['border'], (x + 20 + k * 40, PANEL.y + 572), 14, 2)
+        text_block(surf, 'Dica: V é o maior canal; S diz quão longe o menor canal está dele.',
+                   (x + 140, PANEL.y + 560, 290, 44), 14, C['dim'], kind='serif')
+
+
+# =============================================================================
+class RitualLineia(Ritual):
+    key = 'lineia'
+    name = 'Ritual da Reta'
+    color = (120, 220, 255)
+    concept_title = 'Raios: equação paramétrica, interseção e reflexão'
+    concept = (
+        "Um RAIO é uma semirreta: parte de uma origem O numa direção d (vetor unitário). Todo ponto dele é\n"
+        "      P(t) = O + t·d ,   t >= 0.\n\n"
+        "INTERSEÇÃO com um segmento AB (um espelho ou uma parede): resolve-se O + t·d = A + s·(B - A). São duas equações "
+        "(x e y) e duas incógnitas; há acerto se t > 0 e 0 <= s <= 1. Entre vários obstáculos vale o de MENOR t (o "
+        "primeiro que o raio encontra). Com um círculo (o alvo), substitui-se P(t) em |P - C|² = r² e resolve-se a "
+        "equação do 2º grau em t.\n\n"
+        "REFLEXÃO: num espelho de normal n (unitária), a direção refletida é\n"
+        "      r = d - 2(d·n)·n\n"
+        "- o ângulo de incidência é igual ao de reflexão. É a mesma conta do termo especular de Phong e é o coração do "
+        "ray tracing, que segue raios de luz rebatendo pela cena.\n\n"
+        "Gire o arco e os espelhos até o raio chegar ao cristal-alvo, contornando as paredes. Então dispare."
+    )
+    intro = [
+        ('Eco de Lineia', 'ghost', 'Sou o eco de Lineia, deusa da Reta. Fui eu quem ligou um ponto a outro e abriu os '
+                                   'caminhos de Planícia. Sem mim, as estradas se apagaram.'),
+        ('Eco de Lineia', 'ghost', 'A flecha do Arco do Horizonte segue uma reta, P(t) = O + t·d, e rebate nos espelhos: '
+                                   'r = d - 2(d·n)n. Faça-a chegar ao cristal-alvo e os caminhos voltam.'),
+    ]
+    STAGES = [
+        {'O': (8, 52), 'T': (88, 50), 'walls': [((45, 28), (45, 64)), ((60, 0), (60, 8))], 'mirrors': [((30, 12), 7)],
+         'bow': 0, 'angs': [90]},
+        {'O': (8, 10), 'T': (90, 14), 'walls': [((30, 0), (30, 30)), ((65, 24), (65, 64))],
+         'mirrors': [((18, 54), 7), ((48, 8), 7)], 'bow': 0, 'angs': [90, 90]},
+    ]
+    BOX = ((0, 0), (100, 0), (100, 64), (0, 64))
+    TR = 4.5
+
+    def __init__(self, sc):
+        super().__init__(sc)
+        self.stage = 0
+        self.arrow = None                       # flecha em voo: [pontos, distância percorrida, acertou?]
+        self.build()
+
+    def build(self):
+        st = self.STAGES[self.stage]
+        x = PANEL.x + 24
+        self.s_bow = Slider((x, PANEL.y + 404, 410, 14), 'Mira do arco (graus)', 0, 359, st['bow'], 1, '{:.0f}°')
+        self.s_m = [Slider((x, PANEL.y + 452 + 48 * i, 410, 14), f'Espelho {i + 1} (graus)', 0, 179, a, 1, '{:.0f}°')
+                    for i, a in enumerate(st['angs'])]
+        self.shoot_b = Button((PANEL.x + 16, PANEL.y + 446 + 48 * len(self.s_m), 432, 36), 'Disparar a flecha (ENTER)',
+                              self.shoot, 19, hotkey=pygame.K_RETURN, color=(40, 80, 110))
+        self.widgets = [self.s_bow] + self.s_m + [self.shoot_b]
+
+    @staticmethod
+    def seg_hit(o, d, a, b):
+        """O + t·d = A + s·(B - A): regra de Cramer no sistema 2x2."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        e = b - a
+        den = d[0] * (-e[1]) - d[1] * (-e[0])
+        if abs(den) < 1e-9:
+            return None
+        w = a - o
+        t = (w[0] * (-e[1]) - w[1] * (-e[0])) / den
+        s = (d[0] * w[1] - d[1] * w[0]) / den
+        return t if (t > 1e-6 and 0 <= s <= 1) else None
+
+    @staticmethod
+    def mirror_seg(c, h, ang):
+        a = math.radians(ang)
+        u = np.array([math.cos(a), math.sin(a)]) * h
+        return np.asarray(c, float) - u, np.asarray(c, float) + u
+
+    def trace(self, bow=None, angs=None):
+        st = self.STAGES[self.stage]
+        bow = self.s_bow.value if bow is None else bow
+        angs = [s.value for s in self.s_m] if angs is None else angs
+        o = np.array(st['O'], float)
+        a = math.radians(bow)
+        d = np.array([math.cos(a), math.sin(a)])
+        T = np.array(st['T'], float)
+        mirs = [self.mirror_seg(c, h, g) for (c, h), g in zip(st['mirrors'], angs)]
+        walls = st['walls'] + [(self.BOX[i], self.BOX[(i + 1) % 4]) for i in range(4)]
+        pts, last = [o.copy()], None
+        for _ in range(8):
+            best, kind, idx = 1e9, None, None
+            for i, (p, q) in enumerate(mirs):
+                if last == i:
+                    continue
+                t = self.seg_hit(o, d, p, q)
+                if t is not None and t < best:
+                    best, kind, idx = t, 'm', i
+            for p, q in walls:
+                t = self.seg_hit(o, d, p, q)
+                if t is not None and t < best:
+                    best, kind = t, 'w'
+            w = o - T                                    # |O + t·d - T|² = r²  ->  t² + 2(w·d)t + |w|² - r² = 0
+            bq, cq = float(np.dot(w, d)), float(np.dot(w, w)) - self.TR ** 2
+            disc = bq * bq - cq
+            if disc >= 0:
+                tt = -bq - math.sqrt(disc)
+                if 1e-6 < tt < best:
+                    pts.append(o + d * tt)
+                    return pts, True
+            o = o + d * best
+            pts.append(o.copy())
+            if kind != 'm':
+                return pts, False
+            p, q = mirs[idx]
+            e = (q - p) / np.linalg.norm(q - p)
+            n = np.array([-e[1], e[0]])
+            d = d - 2 * np.dot(d, n) * n                 # r = d - 2(d·n)n
+            last = idx
+        return pts, False
+
+    def solution(self):
+        """Ângulos ideais (usados pelo modo demonstração): do arco ao centro de cada espelho e de lá ao alvo; a
+        normal do espelho é a bissetriz entre a direção que chega e a que sai (n ∝ saída - chegada)."""
+        st = self.STAGES[self.stage]
+        pts = [np.array(st['O'], float)] + [np.array(c, float) for c, h in st['mirrors']] + [np.array(st['T'], float)]
+        d0 = pts[1] - pts[0]
+        bow = math.degrees(math.atan2(d0[1], d0[0])) % 360
+        angs = []
+        for i in range(1, len(pts) - 1):
+            din = (pts[i] - pts[i - 1]) / np.linalg.norm(pts[i] - pts[i - 1])
+            dout = (pts[i + 1] - pts[i]) / np.linalg.norm(pts[i + 1] - pts[i])
+            n = dout - din
+            angs.append((math.degrees(math.atan2(n[1], n[0])) - 90) % 180)
+        return round(bow), [round(a) for a in angs]
+
+    def shoot(self):
+        if self.done or self.arrow is not None:
+            return
+        pts, ok = self.trace()
+        self.arrow = [pts, 0.0, ok]
+        audio.sfx('whoosh', 0.9)
+        audio.sfx('sp_missile', 0.7)
+
+    def update(self, dt):
+        super().update(dt)
+        if self.arrow is None:
+            return
+        pts, t, ok = self.arrow
+        self.arrow[1] = t + dt * 120                     # unidades do tabuleiro por segundo
+        total = sum(np.linalg.norm(pts[i + 1] - pts[i]) for i in range(len(pts) - 1))
+        if self.arrow[1] >= total:
+            self.arrow = None
+            if ok:
+                audio.sfx('sp_hit', 1.0)
+                audio.sfx('magic_chime', 0.8)
+                if self.stage + 1 < len(self.STAGES):
+                    self.stage += 1
+                    self.sc.toast('Acertou! Agora com dois espelhos.', C['green'])
+                    self.build()
+                else:
+                    self.win('Os caminhos de Planícia voltaram!')
+            else:
+                audio.sfx('ui_error')
+                self.sc.toast('A flecha bateu na parede. Ajuste a mira e os espelhos.', C['red'])
+
+    def camera(self):
+        from scenes.fase9_camera import PATH_Z
+        mid = (PATH_Z[0] + PATH_Z[1]) / 2
+        return np.array([22.0, 26.0, PATH_Z[0] - 14.0]), np.array([0.0, 0.0, mid])
+
+    def draw_ui(self, surf):
+        self.frame(surf, self.name + ' - Arco do Horizonte')
+        st = self.STAGES[self.stage]
+        x = PANEL.x + 16
+        text(surf, f'Fase {self.stage + 1}/{len(self.STAGES)}', (x, PANEL.y + 44), 18, C['parch'])
+        box = pygame.Rect(x, PANEL.y + 70, 432, 270)
+        pygame.draw.rect(surf, (10, 14, 24), box, border_radius=6)
+        pygame.draw.rect(surf, C['border_dark'], box, 1, border_radius=6)
+        k = min((box.w - 16) / 100, (box.h - 16) / 64)
+
+        def P(q):                                        # tabuleiro (y para cima) -> tela
+            return (int(box.x + 8 + q[0] * k), int(box.bottom - 8 - q[1] * k))
+        for a, b in st['walls']:
+            pygame.draw.line(surf, (150, 130, 120), P(a), P(b), 6)
+        for (c, h), s in zip(st['mirrors'], self.s_m):
+            a, b = self.mirror_seg(c, h, s.value)
+            pygame.draw.line(surf, (200, 240, 255), P(a), P(b), 4)
+            pygame.draw.circle(surf, (120, 160, 190), P(c), 3)
+        pygame.draw.circle(surf, (120, 220, 255), P(st['T']), int(self.TR * k), 2)
+        pygame.draw.circle(surf, (200, 245, 255), P(st['T']), int(self.TR * k * 0.4))
+        pygame.draw.circle(surf, (255, 210, 120), P(st['O']), 6)
+        pts, ok = self.trace()
+        col = (120, 255, 160) if ok else (255, 210, 120)
+        for i in range(len(pts) - 1):                    # prévia tracejada do raio
+            a, b = pts[i], pts[i + 1]
+            L = float(np.linalg.norm(b - a))
+            n = max(1, int(L / 2.5))
+            for j in range(0, n, 2):
+                pygame.draw.line(surf, col, P(a + (b - a) * j / n), P(a + (b - a) * min(1, (j + 1) / n)), 2)
+        if self.arrow is not None:                       # a flecha voando pelo caminho
+            apts, t, _ = self.arrow
+            for i in range(len(apts) - 1):
+                L = float(np.linalg.norm(apts[i + 1] - apts[i]))
+                if t <= L:
+                    q = apts[i] + (apts[i + 1] - apts[i]) * (t / max(L, 1e-6))
+                    pygame.draw.circle(surf, (255, 255, 255), P(q), 5)
+                    break
+                t -= L
+        a = math.radians(self.s_bow.value)
+        text(surf, f'P(t) = ({st["O"][0]}, {st["O"][1]}) + t·({math.cos(a):+.2f}, {math.sin(a):+.2f})',
+             (x, PANEL.y + 346), 15, C['text'], kind='mono')
+        text(surf, 'reflexão: r = d - 2(d·n)n', (x + 230, PANEL.y + 44), 14, C['dim'], kind='mono')
+        for w in self.widgets:
+            w.draw(surf)
+        text_block(surf, 'Dica: girar o espelho em θ desvia o raio em 2θ.', (x, PANEL.y + 598, 430, 24), 14, C['dim'],
+                   kind='serif')

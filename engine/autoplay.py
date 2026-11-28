@@ -7,6 +7,7 @@ pressionadas e leitura dos diálogos. Um cursor dourado mostra onde ele está
 clicando e uma legenda explica o que está fazendo. ESC encerra a demo.
 """
 import math
+import random
 import pygame
 
 from .core import W, H
@@ -509,7 +510,7 @@ class Driver:
         self.pressed.clear()
         yield 0.5
         self.say('BATALHA: mirando com a câmera (prevendo o movimento) e desviando com A/D')
-        flip_t = 0.0
+        flip_t, shot_t = 0.0, 0.0
         while sc.state == 'battle':
             d = sc.dragon
             self.pressed.clear()
@@ -517,6 +518,8 @@ class Driver:
             if flip_t > 1.3:
                 flip_t, side = 0.0, -side
             self.pressed.add(K.K_d if side > 0 else K.K_a)
+            if d is not None and sc.grounded() and math.hypot(*(d['p'] - sc.pos)[[0, 2]]) < 17:
+                self.pressed.add(K.K_s)              # Vorax em terra e perto: recua para fugir das garras
             if d is not None:
                 vel = d.get('vel', np.zeros(3))
                 dist = float(np.linalg.norm(d['p'] - sc.pos))
@@ -531,19 +534,31 @@ class Driver:
                 # "mouse" com o botão direito: yaw -= rel_x*0.25 ; pitch -= rel_y*0.25
                 self.post(K.MOUSEMOTION, pos=(W // 2, H // 2), rel=(int(round(-ry / 0.25)), int(round(-rp / 0.25))),
                           buttons=(0, 0, 1))
-                if abs(dy) < 3.5 and abs(dp) < 3.5:
+                shot_t -= self.dt
+                if abs(dy) < 3.5 and abs(dp) < 3.5 and shot_t <= 0:
                     self.key(K.K_SPACE, ' ')
+                    shot_t = random.uniform(1.3, 2.2)      # sem pressa: a demo mostra os golpes de Vorax
                 self.say(f'Vorax: {d["hp"]}/{d["max"]} de vida   -   corações: {sc.hearts}')
             yield 0
         self.pressed.clear()
-        # ------------------------------------------------ Restauração de Planícia: os três rituais
-        from scenes.fase9_camera import ALTAR_POS
-        yield lambda: sc.state == 'restore' and sc.pos[2] < -4
+        # Vorax caído: sela-o no último cristal
+        yield lambda: sc.seal_ready()
+        self.say('Vorax caiu! Selando-o no último cristal (E)')
+        yield 0.8
+        self.key(K.K_e, 'e')
+        # ------------------------------------------------ o portal, o Limbo e os cinco altares
+        yield from self.s_fase9_restore(sc)
+
+    def s_fase9_restore(self, sc):
+        import numpy as np
+        from scenes import fase9_limbo as LB
+        K = pygame
+        yield lambda: sc.portal is not None and not (sc.dialog and sc.dialog.active)
         yield 0.8
 
-        def go_to(x, z, radius=2.6):
+        def go_to(x, z, radius=2.6, stop=None):
             last, stuck, side_t, side = sc.pos.copy(), 0.0, 0.0, K.K_d
-            while math.hypot(sc.pos[0] - x, sc.pos[2] - z) > radius:
+            while math.hypot(sc.pos[0] - x, sc.pos[2] - z) > radius and not (stop and stop()):
                 walking = K.K_w in self.pressed
                 self.pressed.clear()
                 if walking:
@@ -567,55 +582,59 @@ class Driver:
                 yield 0
             self.pressed.clear()
 
-        HUB = (-3.0, 3.0)                             # praça: ponto de passagem entre os santuários
-        VIA = {'forma': [], 'agua': [(20.0, -7.0), (38.0, -5.0)], 'luz': []}   # contorna o lago
+        def via_ring(px, pz, radius=1.2, stop=None):
+            """No Limbo: dá a volta pelo anel interno do pentagrama (sem atravessar o altar quebrado do centro)."""
+            c = LB.LIMBO
+            a0 = math.atan2(sc.pos[0] - c[0], sc.pos[2] - c[2])
+            a1 = math.atan2(px - c[0], pz - c[2])
+            da = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+            n = max(1, int(abs(da) / math.radians(35)))
+            for i in range(1, n + 1):
+                a = a0 + da * i / n
+                yield from go_to(c[0] + 11 * math.sin(a), c[2] + 11 * math.cos(a), 2.5)
+            yield from go_to(px, pz, radius, stop)
 
-        def leave_shrine():
-            for kk, s in sc.shrines.items():           # saindo pela frente do santuário onde está
-                if math.hypot(sc.pos[0] - s['x'], sc.pos[2] - s['z']) < 12:
-                    yield from go_to(*s['entry'], 1.5)
-
-        def open_altar(k):
-            x, z = ALTAR_POS[k]
-            s = sc.shrines[k]
-            yield from leave_shrine()
-            yield from go_to(*HUB, 3.0)
-            for wp in VIA[k]:
-                yield from go_to(*wp, 3.0)
-            yield from go_to(*s['entry'], 1.5)
-            yield from go_to(x + s['fx'] * 1.2, z + s['fz'] * 1.2, 1.2)    # sobe os degraus até o altar
-            yield 0.3
-            self.key(K.K_e, 'e')
-            yield lambda: sc.ritual is not None
-            yield 1.4                                 # a câmera voa até o alvo
+        def altar_spot(key):
+            k = [g['key'] for g in LB.GODS].index(key)
+            a = LB.altar_pos(k)
+            u = (LB.LIMBO - a) / np.linalg.norm(LB.LIMBO - a)
+            return a + u * (LB.ALTAR_COLLIDE + 0.8)
 
         def btn(b, dur=0.5):
             yield from self.click(b.rect.center, dur)
 
-        # Ritual da Forma (modificadores)
-        self.say('Ritual da Forma: indo até o altar roxo')
-        yield from open_altar('forma')
-        rt = sc.ritual
-        self.say('Erro proposital: desfazer o Taper primeiro (fora de ordem)...')
-        yield from btn(rt.op_buttons['taper'])
-        yield from self.slider(rt.param, 0.8)
-        yield from btn(rt.apply_b)
-        yield 1.6
-        self.say('Não restaurou: a ordem importa! Desfazendo...')
-        yield from btn(rt.undo_b)
-        yield 0.6
-        for op, val, msg in [('squeeze', 2.0, 'Último do feitiço primeiro: Stretch(k=4), inverso do Squeeze(0.25)'),
-                             ('skew', -0.5, 'Depois o inverso do Skew: Skew(-0.5)'),
-                             ('taper', 0.8, 'Por fim o inverso do Taper: Taper(+0.8)')]:
-            self.say(msg)
-            yield from btn(rt.op_buttons[op])
-            yield from self.slider(rt.param, val)
-            yield from btn(rt.apply_b)
-            yield 0.8
-        yield lambda: sc.ritual is None
-        yield 0.5
-        # Ritual da Água (partículas)
-        self.say('Ritual da Água: indo até o altar azul')
+        self.say('Atravessando o portal para o Limbo')
+        yield from go_to(sc.portal.p[0], sc.portal.p[2], 0.8, stop=lambda: sc.state == 'limbo')
+        yield lambda: sc.state == 'limbo'
+        yield 0.8
+        yield lambda: not (sc.dialog and sc.dialog.active)
+        p = altar_spot('agua')
+        self.say('Tentando pegar o Cajado da Centelha de Origo...')
+        yield from via_ring(p[0], p[2])
+        yield 0.4
+        self.key(K.K_e, 'e')
+        yield 1.0
+        yield lambda: not (sc.dialog and sc.dialog.active)
+        self.say('O sexto altar, quebrado: o livro "A Arte dos Geômetras"')
+        b = LB.LIMBO + LB.BOOK_POS
+        yield from go_to(b[0], b[2] + 3.2, 0.8)
+        yield 0.4
+        self.key(K.K_e, 'e')
+        yield lambda: sc.limbo.book
+        yield 1.0
+        yield lambda: not (sc.dialog and sc.dialog.active)
+
+        def open_altar(key):
+            g = LB.BY_KEY[key]
+            self.say(f'Altar de {g["god"]}: {g["arma"]} ({g["topic"]})')
+            p = altar_spot(key)
+            yield from via_ring(p[0], p[2])
+            yield 0.3
+            self.key(K.K_e, 'e')
+            yield lambda: sc.ritual is not None
+            yield 1.2
+
+        # Origo - partículas
         yield from open_altar('agua')
         rt = sc.ritual
         for i in range(3):
@@ -643,9 +662,58 @@ class Driver:
             yield lambda f=f: f['hp'] <= 0 or rt.done
             yield 0.8
         yield lambda: sc.ritual is None
-        yield 0.5
-        # Ritual da Luz (Phong + sombra)
-        self.say('Ritual da Luz: indo até o altar dourado')
+        yield lambda: not (sc.dialog and sc.dialog.active)
+        # Lineia - raios e reflexão
+        yield from open_altar('lineia')
+        rt = sc.ritual
+        for stage in range(len(rt.STAGES)):
+            yield lambda s=stage: rt.stage == s and rt.arrow is None
+            bow, angs = rt.solution()
+            self.say(f'Fase {stage + 1}: mirando o arco ({bow}°) e girando os espelhos {angs} - r = d - 2(d·n)n')
+            yield from self.slider(rt.s_bow, bow, 0.9)
+            for sl, a in zip(rt.s_m, angs):
+                yield from self.slider(sl, a, 0.9)
+            yield from btn(rt.shoot_b)
+            yield lambda s=stage: rt.stage != s or rt.done
+            yield 0.6
+        yield lambda: sc.ritual is None
+        yield lambda: not (sc.dialog and sc.dialog.active)
+        # Croma - RGB e HSV
+        yield from open_altar('croma')
+        rt = sc.ritual
+        for i in range(3):
+            nm, h, s_, v = rt.PIGMENTS[i]
+            tr = rt.hsv_rgb(h, s_, v)
+            r5 = [int(round(c / 5.0) * 5) for c in tr]
+            self.say(f'{nm}: HSV({h}°, {s_:.2f}, {v:.2f}) -> RGB {tuple(r5)}')
+            for sl, val in zip((rt.s_r, rt.s_g, rt.s_b), r5):
+                yield from self.slider(sl, val, 0.7)
+            yield from btn(rt.paint_b)
+            yield 0.8
+        yield lambda: sc.ritual is None
+        yield lambda: not (sc.dialog and sc.dialog.active)
+        # Bézia - modificadores
+        yield from open_altar('forma')
+        rt = sc.ritual
+        self.say('Erro proposital: desfazer o Taper primeiro (fora de ordem)...')
+        yield from btn(rt.op_buttons['taper'])
+        yield from self.slider(rt.param, 0.8)
+        yield from btn(rt.apply_b)
+        yield 1.6
+        self.say('Não restaurou: a ordem importa! Desfazendo...')
+        yield from btn(rt.undo_b)
+        yield 0.6
+        for op, val, msg in [('squeeze', 2.0, 'Último do feitiço primeiro: Stretch(k=4), inverso do Squeeze(0.25)'),
+                             ('skew', -0.5, 'Depois o inverso do Skew: Skew(-0.5)'),
+                             ('taper', 0.8, 'Por fim o inverso do Taper: Taper(+0.8)')]:
+            self.say(msg)
+            yield from btn(rt.op_buttons[op])
+            yield from self.slider(rt.param, val)
+            yield from btn(rt.apply_b)
+            yield 0.8
+        yield lambda: sc.ritual is None
+        yield lambda: not (sc.dialog and sc.dialog.active)
+        # Lúmen - Phong e sombra
         yield from open_altar('luz')
         rt = sc.ritual
         T = rt.TARGET
@@ -660,11 +728,14 @@ class Driver:
         yield from self.slider(rt.s_az, rt.SUN_T[0], 1.2)
         yield from self.slider(rt.s_el, rt.SUN_T[1], 1.2)
         yield lambda: sc.ritual is None
-        self.say('Planícia restaurada!')
-        # ------------------------------------------------ passeio livre: aldeões 3D e o encerramento
+        # volta pelo portal
+        yield lambda: sc.limbo.portal_back is not None and not (sc.dialog and sc.dialog.active)
+        self.say('As cinco armas despertaram! Voltando a Planícia pelo portal')
+        pb = sc.limbo.portal_back.p
+        yield from via_ring(pb[0], pb[2], 0.8, stop=lambda: sc.state != 'limbo')
         yield lambda: sc.state == 'epilogue'
         yield 1.0
-        yield from leave_shrine()
+        # ------------------------------------------------ passeio livre: aldeões 3D e o encerramento
         self.say('Passeio livre: visitando os planicianos, que agora são 3D')
         far_from_wizard = [v for v in sc.villagers
                            if math.hypot(v['x'] - sc.volumar_pos[0], v['z'] - sc.volumar_pos[2]) > 8] or sc.villagers
