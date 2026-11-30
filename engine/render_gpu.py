@@ -132,7 +132,10 @@ void main() {
         }
     }
     if (u_dim > 0.0) lit = dimmed(lit);
-    float fog = clamp((v_depth - u_fog.x) / (u_fog.y - u_fog.x), 0.0, u_fog.z) * u_params.z;
+    // fogk < 0: névoa de ALTURA (Renderer3D.mesh): densa rente ao chão, rala no alto - a base das montanhas
+    // some na mesma névoa do chão em volta (antes ela parecia flutuar sobre uma faixa clara)
+    float fk = u_params.z < 0.0 ? mix(1.0, -u_params.z, smoothstep(2.0, 45.0, v_world.y)) : u_params.z;
+    float fog = clamp((v_depth - u_fog.x) / (u_fog.y - u_fog.x), 0.0, u_fog.z) * fk;
     f_color = vec4(mix(lit, u_fog_color, fog) / 255.0, 1.0);
 }
 """
@@ -381,6 +384,7 @@ uniform float u_time;
 uniform vec3 u_sky_top;       // 0..255
 uniform vec3 u_deep;
 uniform vec3 u_shallow;
+uniform float u_lake_depth;   // profundidade máxima da bacia (m)
 in vec3 v_world;
 in float v_u;
 in float v_depth;
@@ -417,36 +421,57 @@ void main() {
     vec3 n = normalize(vec3(-g.x * calm, 1.0, -g.y * calm));
 
     vec3 vd = normalize(u_eye - v_world);
+    bool below = u_eye.y < v_world.y;               // câmera debaixo d'água (mergulho): vê a superfície por baixo
+    if (below) n = -n;
     float ndv = clamp(dot(n, vd), 0.0, 1.0);
-    // fundo: azul profundo no meio, turquesa no raso, com a borda da faixa rasa irregular
+
+    // TRANSMITÂNCIA (lei de Beer-Lambert): a luz que vem do fundo atravessa um caminho de água
+    // L = profundidade / cos(ângulo com a vertical) e chega multiplicada por T = exp(-k·L). No raso (e olhando
+    // de cima) quase toda passa e vê-se o fundo; no fundo, ou rasante, a água fica com a cor dela.
+    float s = clamp((v_u - 0.15) / 0.85, 0.0, 1.0);
+    float depth = u_lake_depth * (1.0 - s * s * (3.0 - 2.0 * s));       // = lake_depth(u) do Python
+    float path = (below ? v_world.y - u_eye.y : depth) / max(abs(vd.y), 0.08);
+    float T = exp(-0.42 * path);
     float sh = smoothstep(0.35, 1.0, v_u + 0.10 * (vnoise(p * 0.35) - 0.5));
-    vec3 body = mix(u_deep, u_shallow, sh);
+    vec3 body = mix(u_deep, u_shallow, sh);          // cor da luz espalhada dentro da água
     body *= 0.86 + 0.28 * clamp(dot(n, u_light), 0.0, 1.0);
-    // cáusticas: o Sol focado pelas ondas no fundo raso
+    // cáusticas: o Sol focado pelas ondas, vistas no fundo raso através da água
     float ca = vnoise(p * 1.6 + vec2(u_time * 0.5, -u_time * 0.3)) * vnoise(p * 1.9 - vec2(u_time * 0.4, u_time * 0.45));
-    body += vec3(40.0, 52.0, 44.0) * smoothstep(0.30, 0.55, ca) * sh * (1.0 - u_dim);
+    vec3 caust = vec3(70.0, 82.0, 70.0) * smoothstep(0.30, 0.55, ca) * (1.0 - u_dim) * T;
 
     // reflexo do céu na direção refletida: horizonte (cor da névoa) -> topo do céu
     vec3 r = reflect(-vd, n);
     vec3 sky = mix(u_fog_color, u_sky_top, pow(clamp(r.y, 0.0, 1.0), 0.55));
     float fres = clamp((0.02 + 0.98 * pow(1.0 - ndv, 5.0)) * 1.15, 0.0, 0.92);   // Schlick (água: F0 = 0,02)
-    vec3 col = mix(body, sky, fres);
+    if (below) {                                     // por baixo: reflexão interna total fora do cone de Snell
+        sky = mix(u_shallow * 1.6, u_deep * 0.6, smoothstep(0.55, 0.75, 1.0 - ndv));
+        fres = smoothstep(0.6, 0.72, 1.0 - ndv);
+        T = 0.75;
+    }
+    // cor final = reflexo·F + (1-F)·[água·(1-T) + fundo·T]. O "fundo·T" é o que já está no quadro: vai pela
+    // mistura alfa (src·a + dst·(1-a)) com a = 1 - (1-F)·T
+    vec3 P = sky * fres + (1.0 - fres) * ((1.0 - T) * body + caust);
+    float a = 1.0 - (1.0 - fres) * T;
 
     // Sol: cintilação forte e estreita + halo largo (Blinn-Phong)
     vec3 hv = normalize(vd + u_light);
     float nh = clamp(dot(n, hv), 0.0, 1.0);
-    col += vec3(255.0, 246.0, 220.0) * (pow(nh, 900.0) * 6.0 + pow(nh, 90.0) * 0.35) * (1.0 - u_dim);
+    if (!below) P += vec3(255.0, 246.0, 220.0) * (pow(nh, 900.0) * 6.0 + pow(nh, 90.0) * 0.35) * (1.0 - u_dim);
 
     // espuma: faixa da margem recortada por ruído em movimento e uma linha fina junto à areia
     float fn = vnoise(p * 1.3 + vec2(0.0, u_time * 0.25)) * 0.6 + vnoise(p * 3.1 - u_time * 0.4) * 0.4;
     float band = smoothstep(0.86, 0.985, v_u + 0.06 * sin(u_time * 1.3 + fn * 6.0));
-    float foam = band * smoothstep(0.45, 0.62, fn) + smoothstep(0.975, 1.0, v_u) * 0.8;
-    col = mix(col, vec3(238.0, 246.0, 248.0), clamp(foam, 0.0, 0.9));
+    float foam = clamp(band * smoothstep(0.5, 0.66, fn) * 0.45 + smoothstep(0.98, 1.0, v_u) * 0.5, 0.0, 0.7);
+    if (below) foam = 0.0;
+    P = mix(P, vec3(238.0, 246.0, 248.0), foam);
+    a = mix(a, 1.0, foam);
 
-    col = min(col, vec3(255.0));
-    if (u_dim > 0.0) col = dimmed(col);
+    P = min(P, vec3(255.0));
+    if (u_dim > 0.0) P = dimmed(P);
     float fog = clamp((v_depth - u_fog.x) / (u_fog.y - u_fog.x), 0.0, u_fog.z);
-    f_color = vec4(mix(col, u_fog_color, fog) / 255.0, 1.0);
+    P = P * (1.0 - fog) + u_fog_color * fog * a;       // névoa sobre a parte que a água põe no quadro
+    a = max(a, 0.001);
+    f_color = vec4(P / a / 255.0, a);
 }
 """
 
@@ -879,7 +904,7 @@ class GPURenderer3D(Renderer3D):
     def grass_draw(self, t, rng):
         self.draw_grass = (t, rng)
 
-    def water(self, verts, tris, u, t, sky_top, deep, shallow, layer=0.4):
+    def water(self, verts, tris, u, t, sky_top, deep, shallow, layer=0.4, depth=2.5):
         """Superfície de água sombreada por pixel (WATER_FS). verts (N x 3), tris (M x 3) e u (N): 0 no centro
         do lago, 1 na margem. A malha sobe para a GPU uma vez; por quadro só mudam o tempo e as cores."""
         e = self.water_meshes.get(id(verts))
@@ -891,7 +916,7 @@ class GPURenderer3D(Renderer3D):
                  'vao': self.ctx.vertex_array(self.p_water, [(vbo, '3f 1f', 'in_pos', 'in_u')], ibo)}
             self.water_meshes[id(verts)] = e
         self.waters.append((layer, e, float(t), tuple(float(c) for c in sky_top),
-                            tuple(float(c) for c in deep), tuple(float(c) for c in shallow)))
+                            tuple(float(c) for c in deep), tuple(float(c) for c in shallow), float(depth)))
 
     def mesh(self, verts, faces, model, color, light=True, cull=True, outline=None, layer=1, colors=None,
              fogk=1.0, static=False):
@@ -1064,19 +1089,6 @@ class GPURenderer3D(Renderer3D):
                 self.vao_decal.render(mgl.TRIANGLE_STRIP)
                 self.col_atlas.tex.use(0)
         ctx.disable(mgl.CULL_FACE)
-        if self.waters:                              # lagos: opacos, sombreados por pixel
-            pw = self.p_water
-            self._globals(pw)
-            _set(pw, 'u_eye', tuple(float(x) for x in self.eye))
-            _set(pw, 'u_light', tuple(float(x) for x in self.light))
-            for layer, e, t, sky, deep, shallow in self.waters:
-                off = max(0.0, 1.0 - layer) * 4.0
-                ctx.polygon_offset = (off, off)
-                _set(pw, 'u_time', t)
-                _set(pw, 'u_sky_top', sky)
-                _set(pw, 'u_deep', deep)
-                _set(pw, 'u_shallow', shallow)
-                e['vao'].render(mgl.TRIANGLES)
         ctx.polygon_offset = (0.0, 0.0)              # a grama é camada 1 no software: sem deslocamento
         if self.draw_grass is not None and self.grass is not None:
             pg = self.p_grass
@@ -1088,6 +1100,28 @@ class GPURenderer3D(Renderer3D):
             self.grass['vao'].render(mgl.TRIANGLES)
             self.stats['drawn'] += self.grass['n']
             self.col_atlas.tex.use(0)
+        if self.waters:
+            # lagos TRANSLÚCIDOS, depois de todos os opacos (o fundo da bacia já está no quadro): mistura alfa,
+            # testam a profundidade mas não a escrevem
+            pw = self.p_water
+            self._globals(pw)
+            _set(pw, 'u_eye', tuple(float(x) for x in self.eye))
+            _set(pw, 'u_light', tuple(float(x) for x in self.light))
+            target.depth_mask = False
+            ctx.enable(mgl.BLEND)
+            ctx.blend_func = mgl.SRC_ALPHA, mgl.ONE_MINUS_SRC_ALPHA
+            for layer, e, t, sky, deep, shallow, depth in self.waters:
+                off = max(0.0, 1.0 - layer) * 4.0
+                ctx.polygon_offset = (off, off)
+                _set(pw, 'u_time', t)
+                _set(pw, 'u_sky_top', sky)
+                _set(pw, 'u_deep', deep)
+                _set(pw, 'u_shallow', shallow)
+                _set(pw, 'u_lake_depth', depth)
+                e['vao'].render(mgl.TRIANGLES)
+            ctx.disable(mgl.BLEND)
+            target.depth_mask = True
+            ctx.polygon_offset = (0.0, 0.0)
         # 3. contornos, partículas e linhas
         if self.outlines:
             ctx.wireframe = True

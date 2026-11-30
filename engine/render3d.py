@@ -30,6 +30,9 @@ KEY_COLOR = (255, 0, 255)       # cor usada como transparente (colorkey) nos dec
 np.seterr(divide='ignore', invalid='ignore', over='ignore')
 
 
+# névoa de altura (fogk < 0 em mesh): entre estas alturas (m) o fator vai de 1 até -fogk
+HFOG = (2.0, 45.0)
+
 class Renderer3D:
     def __init__(self, rect, fov=60.0, near=0.1, far=300.0):
         self.rect = pygame.Rect(rect)
@@ -412,7 +415,12 @@ class Renderer3D:
                     kl = self.ambient + (1 - self.ambient) * np.clip(nk @ self.light, 0, 1)
             else:
                 kl = None
-            fog = (np.clip((depth - self.fog_start) / (self.fog_end - self.fog_start), 0, self.fog_max) * fogk)[:, None]
+            if fogk < 0:                     # névoa de ALTURA: densa rente ao chão (= fogk 1), rala no alto (= -fogk)
+                hy = np.clip((vw[Fk][:, :, 1].mean(axis=1) - HFOG[0]) / (HFOG[1] - HFOG[0]), 0, 1)
+                fk = 1.0 + (-fogk - 1.0) * hy * hy * (3 - 2 * hy)
+            else:
+                fk = fogk
+            fog = (np.clip((depth - self.fog_start) / (self.fog_end - self.fog_start), 0, self.fog_max) * fk)[:, None]
             # cor final de todas as faces de uma vez: (cor base · Lambert) misturada com a névoa
             base = self._color_array(colors)[fis[idx]] if colors is not None else np.array(color, dtype=np.float32)[None, :]
             lit = base if kl is None else np.minimum(255.0, base * kl[:, None])

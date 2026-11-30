@@ -119,13 +119,13 @@ class Audio:
             if not pygame.mixer.get_init():
                 pygame.mixer.init(SR, -16, 2, 512)
             pygame.mixer.set_num_channels(32)
-            pygame.mixer.set_reserved(6)          # 0, 1 = ambiente   2 = loop contínuo   3-5 = fontes no mundo
+            pygame.mixer.set_reserved(8)          # 0, 1 = ambiente   2 = loop contínuo   3-7 = fontes no mundo
             self.ok = True
         except Exception:
             return
         self.amb_ch = [pygame.mixer.Channel(0), pygame.mixer.Channel(1)]
         self.loop_ch = pygame.mixer.Channel(2)
-        self.pos_free = [pygame.mixer.Channel(i) for i in (3, 4, 5)]
+        self.pos_free = [pygame.mixer.Channel(i) for i in (3, 4, 5, 6, 7)]
         self.pos_ch, self.pos_on = {}, {}
         self._load_files()
         self._load_synth()

@@ -93,6 +93,47 @@ FARM = KINGDOMS[2]['c']
 HAMLET = at(16.0, 84.0)            # vila do norte: chafariz, braseiro e casa
 # o lago do sul fica preso à Fazenda Plana: o jato d'água do Ritual da Água sai da margem dele
 LAKES = [(*rel(FARM, -6.0, 24.0), 10.5, 7.5), (*at(38.0, 80.0), 13.5, 8.5)]   # centro x, z e semi-eixos
+# Os lagos são BACIAS de verdade: o chão tem um buraco, o fundo desce até LAKE_DEPTH no meio e a água é uma
+# superfície translúcida em WATER_Y. Dá para entrar: no raso Lineu anda (devagar), no fundo ele nada, e
+# segurando CTRL mergulha.
+WATER_Y = 0.03
+LAKE_DEPTH = 2.6
+SWIM_DEPTH = 1.15        # a partir desta profundidade Lineu perde o pé e nada
+HOLE_PAD = 0.3           # o buraco no chão vai até 0,3 m além da margem (a faixa de areia cobre a borda)
+
+
+def lake_edge(a):
+    """Contorno irregular do lago: raio relativo no ângulo a."""
+    return 1 + 0.08 * math.sin(3 * a) + 0.05 * math.cos(5 * a) + 0.025 * math.sin(9 * a + 1.0)
+
+
+def lake_depth(u):
+    """Profundidade (m) na posição relativa u = 0 (meio) .. 1 (margem): fundo quase plano no meio e
+    rampa suave até a margem (smoothstep). A mesma fórmula está no shader da água (WATER_FS)."""
+    s = min(1.0, max(0.0, (u - 0.15) / 0.85))
+    return LAKE_DEPTH * (1 - s * s * (3 - 2 * s))
+
+
+def lake_u(x, z, pad=0.0):
+    """Posição relativa ao lago mais próximo: u < 1 dentro da água. pad (m) alarga o contorno."""
+    best = 9.0
+    for cx, cz, ax, az in LAKES:
+        dx, dz = (x - cx) / ax, (z - cz) / az
+        rho = math.hypot(dx, dz)
+        if rho > 1.6:
+            continue
+        a = math.atan2(dz, dx)
+        e = lake_edge(a)
+        # contorno alargado de pad metros (aproximado pelo semi-eixo na direção a)
+        rad = math.hypot(ax * math.cos(a), az * math.sin(a))
+        best = min(best, rho / (e * (1 + pad / rad)))
+    return best
+
+
+def bed_y(x, z):
+    """Altura do fundo do lago (0 fora dos lagos)."""
+    u = lake_u(x, z)
+    return -lake_depth(u) if u < 1 else 0.0
 ALTARS = [at(-80.0, 14.0), at(80.0, 70.0), at(0.0, 124.0)]     # onde estão os Cristais Dimensionais
 # três santuários antigos, longe da praça: noroeste (além do castelo), leste (depois do lago) e sudoeste
 ALTAR_POS = {'forma': at(-30.0, 50.0), 'agua': at(48.0, 10.0), 'luz': at(-22.0, -34.0)}
@@ -236,7 +277,8 @@ class Fase9(Phase):
         "pré-calculadas em quadros-chave e o jogo interpola entre eles: v(t) = (1-α)·A + α·B. Os golpes (garras, sopro, "
         "cauda) somam rotações a ossos sobre as poses do modelo, e uma máquina de estados escolhe o próximo ataque.\n\n"
         "Controles: W/A/S/D andam (SHIFT corre), o MOUSE gira a câmera (M solta/prende o mouse; as SETAS também giram), RODA do mouse altera o FOV "
-        "(zoom), ESPAÇO ou clique esquerdo lança raios mágicos, C mostra/oculta os parâmetros da câmera."
+        "(zoom), ESPAÇO ou clique esquerdo lança raios mágicos, C mostra/oculta os parâmetros da câmera. Dá para entrar nos "
+        "lagos: no fundo Lineu nada, e segurando CTRL mergulha."
     )
     intro = [
         ('Sir Lineu', 'knight', 'Eu... eu consigo ver PROFUNDIDADE! As coisas ficam menores ao longe... as torres '
@@ -329,6 +371,12 @@ class Fase9(Phase):
         self.volumar_pos = VOLUMAR_POS.copy()
         self.end_t = None
         self.firework_t = 2.0
+        # nado nos lagos
+        self.dive = 0.0                             # 0 = boiando .. 1 = mergulhado (CTRL)
+        self.eye_y = None                           # altura do olho, suavizada
+        self.in_water = False
+        self.underwater = False
+        self.ripples = []                           # ondinhas na superfície: [x, z, idade]
         if self.gpu:
             self.prewarm_gpu()
 
@@ -409,31 +457,57 @@ class Fase9(Phase):
             return MDL.load(name)
         self.props = []          # (modelo, matriz, (x, z), cull)
         self.colliders = []      # (x, z, raio)
+        self.boxes = []          # caixas orientadas (x, z, cos, sen, meia-largura, meia-profundidade): pedras e montanhas
         self.flat = []           # construções 3D esmagadas pelo feitiço (escala Y animada)
         self.veg = []            # árvores e arbustos (desenhados nos blocos estáticos, ver build_chunks)
 
-        def add(name, x, z, s, ry=0.0, sy=None, col=0.0, cull=True, y=0.0):
+        def add(name, x, z, s, ry=0.0, sy=None, col=0.0, cull=True, y=0.0, box=False):
             m = L(name)
             M = cg.T3(x, y, z) @ cg.Ry(ry) @ cg.S3(s, s if sy is None else sy, s)
             self.props.append((m, M, (x, z), cull))
             if col:
                 self.colliders.append((x, z, col))
+            if box:                                  # colisão pela caixa do próprio modelo, girada junto
+                self.boxes.append(self.model_box(m, x, z, s, ry))
             return M
 
         def flat(name, x, z, s, ry=0.0, sy=0.07):
-            self.flat.append({'m': L(name), 'x': x, 'z': z, 's': s, 'ry': ry, 'sy': sy, 'ph': rnd.uniform(0, 6)})
+            m = L(name)
+            # colide depois de erguida: construções pela caixa do modelo, árvores só pelo tronco
+            box = (x, z, 1.0, 0.0, 0.5, 0.5) if name in ('oak', 'oak_autumn', 'pine') else \
+                self.model_box(m, x, z, s, ry, shrink=0.8)
+            self.flat.append({'m': m, 'x': x, 'z': z, 's': s, 'ry': ry, 'sy': sy, 'ph': rnd.uniform(0, 6), 'box': box})
 
         # chão próximo: lajotas com variação suave de verde + chão distante gigante
         s = 12.0 * K
         verts, faces, cols = [], [], []
+        lake_box = [(cx - ax * 1.25 - 2, cx + ax * 1.25 + 2, cz - az * 1.25 - 2, cz + az * 1.25 + 2)
+                    for cx, cz, ax, az in LAKES]
+
+        def cell(xa, za, size, col):
+            """Lajota do chão. Perto de um lago ela é SUBDIVIDIDA (quadtree) até 0,5 m, e as células que caem
+            inteiras dentro do buraco do lago são descartadas: o chão ganha um furo com o contorno da margem."""
+            near = any(xa < x1 and xa + size > x0 and za < z1 and za + size > z0 for x0, x1, z0, z1 in lake_box)
+            if near:
+                inside = [lake_u(xa + fx * size, za + fz * size, HOLE_PAD) < 1
+                          for fx in (0, 0.5, 1) for fz in (0, 0.5, 1)]
+                if size > 0.6 and (size > 4.6 or (any(inside) and not all(inside))):
+                    h = size / 2
+                    for dx, dz in ((0, 0), (h, 0), (0, h), (h, h)):
+                        cell(xa + dx, za + dz, h, col)
+                    return
+                if all(inside):
+                    return
+            b = len(verts)
+            verts.extend([(xa, 0, za), (xa, 0, za + size), (xa + size, 0, za + size), (xa + size, 0, za)])
+            faces.append((b, b + 1, b + 2, b + 3))
+            cols.append(col)
+
         for i in range(-9, 9):
             for j in range(-5, 13):
                 xa, za = i * s, j * s
-                b = len(verts)
-                verts += [(xa, 0, za), (xa, 0, za + s), (xa + s, 0, za + s), (xa + s, 0, za)]
-                faces.append((b, b + 1, b + 2, b + 3))
                 g = int(9 * math.sin(xa / K * 0.045 + 1.3) + 8 * math.cos(za / K * 0.06) + rnd.randint(-5, 5))
-                cols.append((86 + g, 160 + g, 72 + g // 2))
+                cell(xa, za, s, (86 + g, 160 + g, 72 + g // 2))
         self.ground = (np.array(verts, dtype=float), faces, cols)
         fv = np.array([(-500, -0.05, -500), (-500, -0.05, 500), (500, -0.05, 500), (500, -0.05, -500)], dtype=float)
         self.far_ground = (fv, [(0, 1, 2, 3)])
@@ -486,20 +560,23 @@ class Fase9(Phase):
         flat('house_b', *rel(kc[6], -14, 11), 4.0, ry=45, sy=0.06)
         for c, (dx, dz, sc, ry) in zip(kc, [(-9, -15, 2.5, 70), (10, -12, 2.8, 10), (9, -5, 2.0, 200), (12, 14, 2.4, 120),
                                             (-6, -12, 2.2, 300), (12, -12, 2.6, 30), (-8, -12, 2.4, 160)]):
-            add('rocks', *rel(c, dx, dz), sc, ry=ry)
+            add('rocks', *rel(c, dx, dz), sc, ry=ry, box=True)
         # altares dos cristais: círculo de pedras, uma torre esmagada e árvores amaldiçoadas
         for ax, az in ALTARS:
             for k in range(6):
                 a = 2 * math.pi * k / 6 + 0.3
-                add('rocks', ax + 4.4 * math.cos(a), az + 4.4 * math.sin(a), 1.7, ry=rnd.uniform(0, 360))
+                add('rocks', ax + 4.4 * math.cos(a), az + 4.4 * math.sin(a), 1.7, ry=rnd.uniform(0, 360), box=True)
             flat('watchtower', ax + (9 if ax < 50 else -9), az + 6, 4.5, ry=rnd.uniform(0, 360), sy=0.06)
         self.build_decor()
         self.build_vegetation(rnd, add)
         # montanhas no horizonte
         for i in range(10):
             a = 2 * math.pi * (i + 0.3) / 10
-            add('mountain', 176 * K * math.cos(a), 44 * K + 176 * K * math.sin(a), rnd.uniform(44, 60) * K,
-                ry=rnd.uniform(0, 360))
+            # a borda de baixo do modelo baixado não é plana (vértices até ~0,05 da altura acima de y = 0): na escala
+            # das montanhas isso vira metros de vão e elas pareciam flutuar. Afundadas 7% da altura no chão.
+            ms = rnd.uniform(44, 60) * K
+            add('mountain', 176 * K * math.cos(a), 44 * K + 176 * K * math.sin(a), ms,
+                ry=rnd.uniform(0, 360), box=True, y=-0.07 * ms)
         self.build_chunks()
         self.build_grass(rnd)
         if self.gpu:
@@ -591,6 +668,11 @@ class Fase9(Phase):
                                  spread=0.07, gravity=(0, 3.0, 0), drag=0.9, colors=PX.FIRE, size=(0.55, 0.15), seed=5),
         }
         self.pfx['breath'].glow = True
+        # respingos de água (entrar no lago, andar no raso, voltar à tona)
+        self.pfx['splash'] = PX.Emitter((0, 0, 0), rate=0, max_n=260, life=(0.4, 0.9), speed=(1.2, 3.6),
+                                        direction=(0, 1, 0), spread=0.7, gravity=(0, -9.0, 0), drag=0.3,
+                                        colors=((0.0, (250, 254, 255)), (0.5, (190, 225, 240)), (1.0, (120, 170, 200))),
+                                        size=(0.09, 0.04), seed=9)
         # magias de Volumar: três paletas (violeta, dourado e azul), brilho aditivo
         gold = ((0.0, (255, 255, 235)), (0.4, (255, 215, 110)), (1.0, (170, 110, 30)))
         blue = ((0.0, (245, 255, 255)), (0.4, (140, 215, 255)), (1.0, (40, 90, 200)))
@@ -601,22 +683,21 @@ class Fase9(Phase):
             self.pfx[name].glow = True
 
     # ================================================================ LAGOS
-    @staticmethod
-    def lake_edge(a):
-        """Contorno irregular do lago: raio relativo no ângulo a."""
-        return 1 + 0.08 * math.sin(3 * a) + 0.05 * math.cos(5 * a) + 0.025 * math.sin(9 * a + 1.0)
+    lake_edge = staticmethod(lake_edge)
 
     def build_lake(self, cx, cz, ax, az, rings=6, N=44):
         """Malha polar da água: anel j (0 = centro) e setor i. O centro é um leque de triângulos e os
         demais anéis são quadriláteros. Guarda, por face, o centro (para o Fresnel e o brilho) e a
-        posição relativa u = 0 (fundo, no meio) .. 1 (margem). Em volta, duas faixas: areia molhada e seca."""
+        posição relativa u = 0 (fundo, no meio) .. 1 (margem). Em volta, duas faixas: areia molhada e seca.
+        O FUNDO é a mesma malha polar com y = -profundidade(u), um anel a mais na altura do chão (por baixo da
+        areia, fechando o buraco do chão) e cor de areia molhada que escurece e esverdeia com a profundidade."""
         ang = [2 * math.pi * i / N for i in range(N)]
-        verts = [(cx, 0.03, cz)]
+        verts = [(cx, WATER_Y, cz)]
         for j in range(1, rings + 1):
             t = j / rings
             for a in ang:
                 k = self.lake_edge(a) * t
-                verts.append((cx + ax * k * math.cos(a), 0.03, cz + az * k * math.sin(a)))
+                verts.append((cx + ax * k * math.cos(a), WATER_Y, cz + az * k * math.sin(a)))
         idx = lambda j, i: 1 + (j - 1) * N + i % N
         faces, us = [], []
         for i in range(N):
@@ -630,15 +711,29 @@ class Fase9(Phase):
         cen = np.array([V[list(f)].mean(axis=0) for f in faces])
         ring = lambda extra, y: np.array([(cx + (ax + extra) * self.lake_edge(a) * math.cos(a), y,
                                           cz + (az + extra) * self.lake_edge(a) * math.sin(a)) for a in ang])
-        wet, dry = ring(0.55, 0.022), ring(1.7, 0.015)
-        edge = V[1 + (rings - 1) * N:]
+        # areia molhada: começa 0,7 m DENTRO da água (uma prainha rasa que cobre o recorte do chão) e vai
+        # até 0,55 m fora; a seca vai até 1,7 m
+        shore, wet, dry = ring(-0.7, 0.02), ring(0.55, 0.022), ring(1.7, 0.015)
         band = lambda inner, outer, y: (np.vstack([inner * (1, 0, 1) + (0, y, 0), outer]),
                                         [(i, (i + 1) % N, N + (i + 1) % N, N + i) for i in range(N)])
+        # fundo: mesmos anéis (y = -profundidade) + anel na altura do chão, além do buraco
+        bed = V.copy()
+        ub = np.concatenate([[0.0], np.repeat(np.arange(1, rings + 1) / rings, N)])
+        bed[:, 1] = [-lake_depth(u) for u in ub]
+        bed = np.vstack([bed, ring(HOLE_PAD + 0.25, -0.005)])
+        bfaces = list(faces) + \
+                 [(idx(rings, i), idx(rings, i + 1), 1 + rings * N + (i + 1) % N, 1 + rings * N + i) for i in range(N)]
+        rng = np.random.default_rng(int(cx * 7 + cz))
+        bcols = []
+        for f in bfaces:
+            d = -bed[list(f), 1].mean() / LAKE_DEPTH                  # 0 na margem .. 1 no fundo
+            c = np.array((168, 146, 106)) * (1 - d) + np.array((74, 92, 70)) * d
+            bcols.append(tuple(int(v) for v in np.clip(c * rng.uniform(0.93, 1.06), 0, 255)))
         # para a GPU: triângulos e u por vértice (a água é sombreada por pixel, ver render_gpu.WATER_FS)
         tris = np.array([t for f in faces for t in ([f] if len(f) == 3 else [(f[0], f[1], f[2]), (f[0], f[2], f[3])])])
-        vu = np.concatenate([[0.0], np.repeat(np.arange(1, rings + 1) / rings, N)])
-        return {'tris': tris, 'vu': vu, 'v': V, 'f': faces, 'cen': cen, 'u': np.array(us), 'ang': np.arctan2(cen[:, 2] - cz, cen[:, 0] - cx),
-                'wet': band(edge, wet, 0.024), 'dry': band(wet, dry, 0.016), 'c': (cx, cz), 'r': max(ax, az) + 2}
+        return {'tris': tris, 'vu': ub, 'v': V, 'f': faces, 'cen': cen, 'u': np.array(us), 'ang': np.arctan2(cen[:, 2] - cz, cen[:, 0] - cx),
+                'wet': band(shore, wet, 0.024), 'dry': band(wet, dry, 0.016), 'bed': (bed, bfaces, bcols),
+                'c': (cx, cz), 'r': max(ax, az) + 2}
 
     def draw_lakes(self, r, eye):
         t = self.t
@@ -652,10 +747,13 @@ class Fase9(Phase):
             cx, cz = lk['c']
             if math.hypot(cx - eye[0], cz - eye[2]) - lk['r'] > r.fog_end + 10 or                     not r.visible((cx, 0.0, cz), lk['r']):
                 continue
+            bv, bf, bc = lk['bed']
+            r.mesh(bv, bf, None, (120, 120, 90), layer=0.2, colors=bc, static=True)
             r.mesh(lk['dry'][0], lk['dry'][1], None, (214, 196, 148), layer=0.3, light=False, cull=False)
             r.mesh(lk['wet'][0], lk['wet'][1], None, (164, 142, 104), layer=0.32, light=False, cull=False)
             if getattr(r, 'gpu', False):
-                r.water(lk['v'], lk['tris'], lk['vu'], t, sky, deep, shallow)
+                # translúcida: a GPU mistura a água com o fundo já desenhado (transmitância pela profundidade)
+                r.water(lk['v'], lk['tris'], lk['vu'], t, sky, (14, 58, 78), (40, 132, 140), depth=LAKE_DEPTH)
                 continue
             P, u = lk['cen'], lk['u']
             # profundidade: fundo azul no meio, turquesa raso perto da margem
@@ -786,7 +884,9 @@ class Fase9(Phase):
 
     def blocked(self, p):
         """Colisão + degrau máximo: dá para descer de qualquer altura, mas só se sobe um degrau por vez."""
-        return self.collide(p) or self.ground_y(p[0], p[2]) - self.ground_y(self.pos[0], self.pos[2]) > 0.55
+        if self.collide(self.pos, swim=True):      # já dentro de algo (ex.: uma casa se ergueu em volta): deixa sair
+            return False
+        return self.collide(p, swim=True) or self.ground_y(p[0], p[2]) - self.ground_y(self.pos[0], self.pos[2]) > 0.55
 
     def load_circles(self):
         """Círculo mágico: folha de sprites 'teleport circle' (gfroad, OpenGameArt, CC0) - 16 quadros de
@@ -842,6 +942,14 @@ class Fase9(Phase):
             vol *= 0.35                                     # durante o ritual, os sussurros ficam ao fundo
         audio.get().loop('whisper_loop', vol > 0.03, vol)
         audio.get().duck(1.0 - 0.75 * loudest ** 0.8)
+        # zumbido grave do buraco negro (tools/bake_buraco_negro.py): sempre presente no Limbo e mais forte
+        # olhando para baixo, na direção dele; quase some nas visões dos rituais (que acontecem em Planícia)
+        bh = 0.0
+        if self.state == 'limbo' and self.limbo is not None and self.end_t is None:
+            bh = 0.5 + 0.35 * min(1.0, max(0.0, -self.pitch / 45.0))
+            if self.ritual is not None:
+                bh *= 0.25
+        audio.get().positional('amb_blackhole', bh)
 
     def update_decor(self, dt):
         """Atualiza só os emissores perto do jogador (os distantes ficam congelados, sem custo)."""
@@ -1064,7 +1172,7 @@ class Fase9(Phase):
         for n in range(40):
             p = spot(0.5)
             if p:
-                add('rocks', p[0], p[1], rnd.uniform(1.5, 2.8), ry=rnd.uniform(0, 360))
+                add('rocks', p[0], p[1], rnd.uniform(1.5, 2.8), ry=rnd.uniform(0, 360), box=True)
         self.build_flowers(rnd, add)
 
     def build_flowers(self, rnd, add):
@@ -1390,12 +1498,23 @@ class Fase9(Phase):
         fw = np.array([math.sin(y), 0, math.cos(y)])
         rt = np.array([-math.cos(y), 0, math.sin(y)])     # f x up (direita da câmera)
         mv = fw * (k[pygame.K_w] - k[pygame.K_s]) + rt * (k[pygame.K_d] - k[pygame.K_a])
+        # água: profundidade sob o jogador (0 fora dos lagos e no Limbo)
+        wdepth = 0.0 if self.state == 'limbo' else WATER_Y - bed_y(self.pos[0], self.pos[2])
         if np.linalg.norm(mv) > 0:
             sp = 17 if (k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]) else 10.5     # mapa espaçado: anda um pouco mais
+            if wdepth > SWIM_DEPTH:                       # nadando: bem mais devagar
+                sp *= 0.45
+            elif wdepth > 0.05:                           # andando dentro d'água: a água freia as pernas
+                sp *= 0.85 - 0.3 * wdepth / SWIM_DEPTH
             self.step_t = getattr(self, 'step_t', 0) - dt
             if self.step_t <= 0:
-                audio.sfx('step_grass')
-                self.step_t = 0.27 if sp > 10.5 else 0.36
+                if wdepth > 0.05:                         # na água: ondinhas em vez de passos
+                    self.ripples.append([self.pos[0], self.pos[2], 0.0])
+                    if wdepth < SWIM_DEPTH:
+                        self.pfx['splash'].burst(10, np.array([self.pos[0], WATER_Y + 0.05, self.pos[2]]) + fw * 0.6)
+                else:
+                    audio.sfx('step_grass')
+                self.step_t = (0.27 if sp > 10.5 else 0.36) if wdepth <= 0.05 else 0.45
             new = self.pos + mv / np.linalg.norm(mv) * sp * dt
             if self.state == 'limbo':                     # no Limbo: a borda da ilha e os altares
                 new = self.limbo.constrain(new)
@@ -1413,11 +1532,43 @@ class Fase9(Phase):
                     if not blocked(cand):
                         self.pos = cand
                         break
-        # olho = chão + altura dos olhos; o chão é suavizado (subir um degrau não dá trancos)
+        # olho = chão + altura dos olhos; o chão é suavizado (subir um degrau não dá trancos). Nos lagos o
+        # "chão" é o fundo da bacia: no raso Lineu anda nele; no fundo ele BOIA (olhos logo acima da água) e,
+        # segurando CTRL, mergulha até perto do fundo - soltando, volta à tona.
         gy = self.ground_y(self.pos[0], self.pos[2])
+        if self.state != 'limbo':
+            gy = min(gy, bed_y(self.pos[0], self.pos[2]))
         self.gy = getattr(self, 'gy', 0.0)
         self.gy += (gy - self.gy) * min(1.0, dt * 12)
-        self.pos[1] = self.gy + EYE_H + 0.06 * math.sin(t * 9) * (np.linalg.norm(mv) > 0)
+        wdepth = 0.0 if self.state == 'limbo' else WATER_Y - bed_y(self.pos[0], self.pos[2])
+        moving = np.linalg.norm(mv) > 0
+        diving = wdepth > SWIM_DEPTH and (k[pygame.K_LCTRL] or k[pygame.K_RCTRL])
+        self.dive = min(1.0, self.dive + dt * 0.9) if diving else max(0.0, self.dive - dt * 1.4)
+        if wdepth > SWIM_DEPTH:
+            float_y = WATER_Y + 0.42 + 0.05 * math.sin(t * 2.4)
+            deep_y = self.gy + 0.6
+            dk = self.dive * self.dive * (3 - 2 * self.dive)
+            target = float_y + (deep_y - float_y) * dk
+        else:
+            target = self.gy + EYE_H + 0.06 * math.sin(t * 9) * moving
+        self.eye_y = target if self.eye_y is None else self.eye_y + (target - self.eye_y) * min(1.0, dt * 9)
+        self.pos[1] = self.eye_y
+        # entrou na água / saiu de baixo d'água: respingo
+        wet = wdepth > 0.05
+        if wet and not self.in_water:
+            self.pfx['splash'].burst(30, np.array([self.pos[0], WATER_Y + 0.05, self.pos[2]]))
+            self.ripples.append([self.pos[0], self.pos[2], 0.0])
+        under = wet and self.pos[1] < WATER_Y - 0.05
+        if self.underwater and not under:
+            self.pfx['splash'].burst(40, np.array([self.pos[0], WATER_Y + 0.05, self.pos[2]]), speed=(2.0, 5.0))
+            self.ripples.append([self.pos[0], self.pos[2], 0.0])
+        self.in_water, self.underwater = wet, under
+        if wet and wdepth > SWIM_DEPTH and moving and not under and random.random() < dt * 2.5:
+            self.ripples.append([self.pos[0], self.pos[2], 0.0])
+        for rp in self.ripples:
+            rp[2] += dt
+        self.ripples = [rp for rp in self.ripples if rp[2] < 1.6]
+        audio.get().positional('amb_river', (0.35 if moving else 0.15) if wet and not under else 0.0)
         self.pulse = max(0.0, self.pulse - dt)
         # primeira visão de um reino achatado
         if not self.seen_flat and self.state == 'explore':
@@ -1458,7 +1609,7 @@ class Fase9(Phase):
             else:
                 new[0] = max(WORLD[0], min(WORLD[1], new[0]))
                 new[2] = max(WORLD[2], min(WORLD[3], new[2]))
-                if not self.collide(new):
+                if not self.collide(new, swim=True):
                     self.pos = new
         # bolas de fogo do dragão (as da chuva de meteoros explodem em área ao tocar o chão)
         for f in list(self.fires):
@@ -2086,12 +2237,38 @@ class Fase9(Phase):
         x0, x1, z0, z1 = CASTLE_BOX
         return x0 - margin < x < x1 + margin and z0 - margin < z < z1 + margin
 
-    def collide(self, p):
+    @staticmethod
+    def model_box(m, x, z, s, ry, shrink=0.88):
+        """Caixa de colisão orientada a partir da caixa envolvente do modelo (escala s, giro ry em graus). Fica
+        um pouco menor que o modelo (shrink): as pedras são arredondadas e a câmera não deve 'bater no ar'."""
+        lo, hi = m.verts.min(axis=0), m.verts.max(axis=0)
+        a = math.radians(ry)
+        cx, cz = (lo[0] + hi[0]) / 2 * s, (lo[2] + hi[2]) / 2 * s        # centro da caixa no modelo, girado
+        c, sn = math.cos(a), math.sin(a)
+        return (x + c * cx + sn * cz, z - sn * cx + c * cz, c, sn,
+                (hi[0] - lo[0]) / 2 * s * shrink, (hi[2] - lo[2]) / 2 * s * shrink)
+
+    @staticmethod
+    def in_box(p, b, pad=0.35):
+        """Ponto dentro da caixa orientada? Leva p ao referencial da caixa: Ry(-ry)·(p - centro)."""
+        x, z, c, sn, hx, hz = b
+        dx, dz = p[0] - x, p[2] - z
+        return abs(c * dx - sn * dz) < hx + pad and abs(sn * dx + c * dz) < hz + pad
+
+    def collide(self, p, swim=False):
+        """swim=True para o jogador: ele entra nos lagos e esbarra nas pedras, montanhas e construções erguidas.
+        Volumar e os demais continuam contornando a água (e não ficam presos atrás de pedras)."""
         if self.in_castle(p[0], p[2], 0.4):
             return True
         for x, z, r in self.colliders:
             if math.hypot(p[0] - x, p[2] - z) < r:
                 return True
+        if swim:
+            if any(self.in_box(p, b) for b in self.boxes):
+                return True
+            if self.flat_height()[0] > 0.5 and any(self.in_box(p, f['box']) for f in self.flat if not f.get('hide')):
+                return True
+            return False
         return any(((p[0] - cx) / ax) ** 2 + ((p[2] - cz) / az) ** 2 < 1 for cx, cz, ax, az in LAKES)
 
     # ================================================================ VORAX (IA)
@@ -2333,16 +2510,16 @@ class Fase9(Phase):
 
     def update_dragon(self, dt, paused):
         d = self.dragon
-        # relógio da animação: as de golpe voltam à base quando terminam
-        d['at'] += dt * d['speed'] * (0.3 if paused else 1.0)
-        if d['anim'] not in DRAGON_LOOPS and d['anim'] not in ('Death', 'DeathGround') \
-                and d['at'] >= self.vorax.dur[d['anim']]:
-            d['anim'], d['at'], d['speed'] = d['base'], 0.0, d.get('base_speed', 1.0)
+        # relógio da animação: as de golpe voltam à base quando terminam. Nos diálogos a animação continua em
+        # velocidade normal (o modelo parado no meio de um gesto dava a impressão de jogo travado)
+        self.dragon_anim_tick(dt)
         if self.state == 'won':
             return
         d['flash'] = max(0, d['flash'] - dt)
         if paused:                               # diálogo aberto: só continua circulando, devagar
             audio.get().loop('amb_fire', False)
+            if d['anim'] in ('Walk', 'Run'):     # parado no lugar: respira (Idle) em vez de andar sem sair do lugar
+                d['anim'], d['at'] = 'Idle', 0.0
             if d['m'] == 'orbit':
                 dt *= 0.3
                 d['a'] += dt * 0.35
@@ -2651,10 +2828,12 @@ class Fase9(Phase):
 
     def update_volumar(self, dt, paused):
         w = self.wz
-        w['at'] += dt * w['speed'] * (0.3 if paused else 1.0)
+        w['at'] += dt * w['speed']                # nos diálogos também: Volumar respira, gesticula, não congela
         if w['anim'] not in ('Idle', 'Walk', 'Run', 'Death') and w['at'] >= self.wiz_anim.dur[w['anim']]:
             w['anim'], w['at'], w['speed'] = w['base'], 0.0, 1.0
         if paused:
+            if w['anim'] in ('Walk', 'Run'):      # parado durante a fala: Idle (não anda sem sair do lugar)
+                w['anim'], w['at'], w['speed'] = 'Idle', 0.0, 1.0
             return
         m = self.vol_mode
         if m == 'ally' and self.dragon is not None and self.state == 'battle' and self.cut is None:
@@ -3022,9 +3201,24 @@ class Fase9(Phase):
         d = self.dragon
         d['anim'], d['at'], d['speed'] = anim, at, speed
 
+    def dragon_anim_tick(self, dt):
+        """Avança o relógio da animação de Vorax; as de golpe voltam à animação de fundo quando terminam."""
+        d = self.dragon
+        d['at'] += dt * d['speed']
+        if d['anim'] not in DRAGON_LOOPS and d['anim'] not in ('Death', 'DeathGround') \
+                and d['at'] >= self.vorax.dur[d['anim']]:
+            d['anim'], d['at'], d['speed'] = d['base'], 0.0, d.get('base_speed', 1.0)
+
     def cut_paused(self, dt):
-        """Durante as falas a cena congela, mas o fogo da rajada continua saindo (senão o jato some)."""
+        """Durante as falas o roteiro da cutscene espera (o relógio dela não anda), mas os modelos continuam
+        animados - Vorax respira e se mexe no lugar - e o fogo da rajada continua saindo (senão o jato some)."""
         c = self.cut
+        d = self.dragon
+        if d is not None and not 18.4 <= c['t'] < 20.6:   # na rajada a pose de sopro fica segurada
+            self.dragon_anim_tick(dt)
+            d['flash'] = max(0, d['flash'] - dt)
+            if d['anim'] in ('Walk', 'Run'):
+                d['anim'], d['at'] = 'Idle', 0.0
         if 18.4 <= c['t'] < 20.6:
             self.cut_beam(dt)
         audio.get().loop('amb_fire', 18.4 <= c['t'] < 20.6, 1.0)
@@ -3553,6 +3747,17 @@ class Fase9(Phase):
         gv, gf, gc = self.ground
         r.mesh(gv, gf, np.eye(4), (80, 150, 70), layer=0, colors=gc)
         self.draw_lakes(r, eye)
+        for x, z, age in self.ripples:            # ondinhas: círculos que crescem e somem na cor da água
+            k = age / 1.6
+            rad = 0.35 + 1.9 * age
+            col = tuple(int(a + (b - a) * k) for a, b in zip((225, 242, 248), (70, 130, 150)))
+            pts = [(x + rad * math.cos(a), WATER_Y + 0.012, z + rad * math.sin(a)) for a in np.linspace(0, 2 * math.pi, 25)]
+            for a, b in zip(pts, pts[1:]):
+                r.line(a, b, col, 2)
+        uw = self.underwater and self.cut is None and self.ritual is None
+        if uw:                                    # debaixo d'água: névoa curta e esverdeada
+            fog_saved = (r.fog_color, r.fog_start, r.fog_end, r.fog_max)
+            r.fog_color, r.fog_start, r.fog_end, r.fog_max = (28, 92, 104), 0.0, 20.0, 0.97
         if self.path_k > 0.02:                    # o caminho some no caos e volta com o Ritual da Reta
             pc = tuple(int(80 + (a - 80) * self.path_k) if i != 1 else int(150 + (a - 150) * self.path_k)
                        for i, a in enumerate((176, 160, 128)))
@@ -3577,9 +3782,9 @@ class Fase9(Phase):
         # objetos 3D estáticos (construções, pedras e vegetação), fundidos em blocos
         I4 = np.eye(4)
         for ch in self.chunks:
-            if ch['far']:                             # montanhas: menos névoa, para aparecerem no horizonte
-                v, fs, cs = ch['mesh']
-                r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, fogk=0.48, static=True)
+            if ch['far']:                             # montanhas: névoa de altura (fogk < 0) - base no nevoeiro
+                v, fs, cs = ch['mesh']                # do chão, picos nítidos no horizonte
+                r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, fogk=-0.42, static=True)
                 continue
             dist = math.hypot(ch['c'][0] - eye[0], ch['c'][1] - eye[2])
             if dist - ch['r'] > cut or not r.visible(ch['bc'], ch['br']):
@@ -3670,6 +3875,12 @@ class Fase9(Phase):
             if not self.gpu:
                 raise
             self.fallback_software(e)
+        if uw:
+            r = self.r
+            r.fog_color, r.fog_start, r.fog_end, r.fog_max = fog_saved
+            tint = pygame.Surface(VIEW.size, pygame.SRCALPHA)
+            tint.fill((20, 90, 110, 85))
+            surf.blit(tint, VIEW.topleft)
         self.draw_labels(surf)
         if self.state == 'limbo':
             self.draw_vision(surf)
