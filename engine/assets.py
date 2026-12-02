@@ -58,10 +58,23 @@ class Assets:
                 self.sheets[name] = pygame.image.load(path).convert_alpha()
             except Exception:
                 self.sheets[name] = None
+        # Vorax em pixel art: parado, virado para a esquerda (alvo da Fase VI), o retrato das
+        # falas (cabeça tirada do modelo 3D) e 6 quadros de voo para a direita, lado a lado
+        # (menu; gerados por tools/gerar_vorax_pixel.py)
         try:
-            self.dragon = pygame.image.load(os.path.join(ASSETS, 'sprites', 'dragon.png')).convert_alpha()
+            self.dragon = pygame.image.load(os.path.join(ASSETS, 'sprites', 'vorax_parado.png')).convert_alpha()
         except Exception:
-            self.dragon = self._placeholder((458, 291), (120, 40, 40))
+            self.dragon = self._placeholder((56, 60), (176, 34, 30))
+        try:
+            self.dragon_head = pygame.image.load(os.path.join(ASSETS, 'sprites', 'vorax_retrato.png')).convert_alpha()
+        except Exception:
+            self.dragon_head = self.dragon.subsurface((0, 0, 30, 30)).copy()
+        try:
+            sheet = pygame.image.load(os.path.join(ASSETS, 'sprites', 'vorax_voo.png')).convert_alpha()
+            fw = sheet.get_width() // 6
+            self.dragon_fly = [sheet.subsurface((i * fw, 0, fw, sheet.get_height())).copy() for i in range(6)]
+        except Exception:
+            self.dragon_fly = [self._placeholder((60, 48), (176, 34, 30))]
         self._cache = {}
 
     @staticmethod
@@ -132,18 +145,47 @@ class Assets:
         self._cache[key] = s
         return s
 
+    @staticmethod
+    def _pixel_scale(surf, k):
+        """Amplia por um fator inteiro, sem suavizar (pixel art continua nítida)."""
+        return pygame.transform.scale(surf, (surf.get_width() * k, surf.get_height() * k))
+
     def dragon_img(self, height, flip=False):
-        key = ('dragon', height, flip)
-        if key in self._cache:
-            return self._cache[key]
-        w = int(self.dragon.get_width() * height / self.dragon.get_height())
-        s = pygame.transform.smoothscale(self.dragon, (max(1, w), max(1, height)))
-        if flip:
-            s = pygame.transform.flip(s, True, False)
-        if len(self._cache) > 600:
-            self._cache = {k: v for k, v in self._cache.items() if k[0] != 'dragon'}
-        self._cache[key] = s
-        return s
+        """Vorax parado (virado para a esquerda), na escala inteira mais próxima da altura pedida."""
+        k = max(1, round(height / self.dragon.get_height()))
+        key = ('dragon', k, flip)
+        if key not in self._cache:
+            s = self._pixel_scale(self.dragon, k)
+            self._cache[key] = pygame.transform.flip(s, True, False) if flip else s
+        return self._cache[key]
+
+    # ponto do sprite parado (fração da largura, da altura) atingido pelos ataques: o peito
+    DRAGON_HIT = (0.18, 0.63)
+
+    def dragon_portrait(self, size):
+        """Retrato das falas (cabeça do Vorax), na escala inteira que mais se aproxima de `size`
+        sem passar dele."""
+        key = ('dragon_portrait', size)
+        if key not in self._cache:
+            k = max(1, size // max(self.dragon_head.get_size()))
+            if max(self.dragon_head.get_size()) * (k + 1) <= size + 12:
+                k += 1                           # 56 px cabem 2x na moldura de 120
+            self._cache[key] = self._pixel_scale(self.dragon_head, k)
+        return self._cache[key]
+
+    def dragon_flight(self, scale, tint=None, flip=False):
+        """Quadros do voo (asas batendo), ampliados por `scale`; `tint` multiplica as cores
+        (ex.: escurecer para o fundo do menu); flip=True voa para a esquerda."""
+        key = ('dragon_fly', scale, tint, flip)
+        if key not in self._cache:
+            out = []
+            for f in self.dragon_fly:
+                s = self._pixel_scale(f, scale)
+                if tint:
+                    s.fill(tuple(tint) + (255,), special_flags=pygame.BLEND_RGBA_MULT)
+                out.append(pygame.transform.flip(s, True, False) if flip else s)
+            self._cache[key] = out
+        return self._cache[key]
 
 
 # ----------------------------------------------------------------------------

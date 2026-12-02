@@ -310,7 +310,8 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
 
 - **Kenney** (www.kenney.nl), *Tiny Dungeon*, *Tiny Town* e *Pixel Platformer*, licença CC0: cavaleiro, mago,
   vilarejo, castelo e masmorra
-- **Cethiel**, *Dragon - Fully Animated* (OpenGameArt.org), licença CC0: o dragão Vorax
+- **Cethiel**, *Dragon - Fully Animated* (OpenGameArt.org), licença CC0: referência das proporções do Vorax 2D,
+  redesenhado em pixel art (cores do Vorax 3D) por `tools/gerar_vorax_pixel.py` - voando no menu
 - **Vorax 3D**: MattBas, *Simple 3D Dragon Model* (OpenGameArt.org), licença **CC-BY-SA 4.0**: modelo glTF com
   esqueleto, voo e poses em terra (parado, andando, correndo). Recolorido em vermelho-sangue e com as animações de
   ataque, sopro, garras, rugido, cauda, dano e morte criadas por `tools/bake_gltf.py` (adaptação distribuída sob a mesma licença; ver `assets/licencas/MattBas_CC-BY-SA.txt`)

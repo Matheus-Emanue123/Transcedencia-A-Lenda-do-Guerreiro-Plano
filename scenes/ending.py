@@ -75,9 +75,6 @@ class Ending(Scene):
         for i, ((v, f), M, col) in enumerate(self.meshes):
             self.r.mesh(v, f, flat @ M, col, layer=0 if i == len(self.meshes) - 1 else 1)
         self.r.render(surf)
-        d = self.assets.dragon_img(120).copy()
-        d.set_alpha(int(255 * max(0, 1 - self.t / 8)))
-        surf.blit(d, (W - 300, 120 + self.t * 10))
         if self.finished:
             s = pygame.Surface((W, H), pygame.SRCALPHA)
             s.fill((0, 0, 0, 150))

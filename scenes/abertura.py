@@ -17,8 +17,9 @@ Como é feito (tudo com as técnicas das fases):
     sobre o pergaminho e é mapeada na viewport (Fase V: window/viewport).
   * A sombra do deus da Luz é o contorno dele projetado no chão por cisalhamento +
     escala (Fase IV: transformações 2D).
-  * O Vorax a pincel é traçado da própria ilustração do jogo (engine/ink.py: marching
-    squares, Douglas-Peucker e Chaikin); no achatamento voa o modelo 3D da Fase IX.
+  * O Vorax a pincel é desenhado com o mesmo vocabulário dos deuses (VoraxLumen: Lúmen
+    corrompido - a túnica vira corpo, as mangas viram asas, a auréola vira um sol negro);
+    no achatamento voa o modelo 3D da Fase IX.
 
 Narração em áudio (opcional): coloque assets/voz/abertura_01.mp3, abertura_02.mp3, ...
 (uma fala por arquivo, na ordem do ROTEIRO - veja ROTEIRO_ABERTURA.md). Se existirem,
@@ -282,57 +283,227 @@ class God:
             st.draw(L, lt, ox, oy, a)
 
 
-class InkDragon:
-    """O Vorax pintado a pincel, traçado da própria ilustração do jogo (engine/ink.py):
-    contorno por marching squares + Douglas-Peucker + Chaikin, aguada em tons de tinta
-    seguindo o sombreado original. Ele se pinta traço a traço entre t0 e t0 + dur; depois
-    de pronto vira uma imagem em cache (só é multiplicada sobre a camada)."""
+def _arc(path):
+    p = np.asarray(path, float)
+    return p, np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]
 
-    PAD = 10
 
-    def __init__(self, img, t0=0.0, dur=2.4, seed=1):
-        outl, det, self.wash = ink.trace(img)
-        self.w, self.h = img.get_size()
+def _at(p, cs, s):
+    return np.array([np.interp(s, cs, p[:, 0]), np.interp(s, cs, p[:, 1])])
+
+
+def _normal(p, cs, s, ds=2.0):
+    """Tangente e normal "à esquerda" do caminho no comprimento de arco s."""
+    a, c = _at(p, cs, max(0, s - ds)), _at(p, cs, min(cs[-1], s + ds))
+    d = c - a
+    d /= np.linalg.norm(d) + 1e-9
+    return d, np.array([d[1], -d[0]])
+
+
+def _offset(path, width, side=1.0):
+    p, cs = _arc(path)
+    return [tuple(_at(p, cs, s) + side * _normal(p, cs, s)[1] * width(s / cs[-1])) for s in cs]
+
+
+def _ribbon(center, width):
+    """Faixa de largura variável ao redor de uma linha central (cauda, braços, pescoço)."""
+    return _offset(center, lambda u: width(u) / 2, 1) + _offset(center, lambda u: width(u) / 2, -1)[::-1]
+
+
+def _spikes(path, size, n, lean=0.4, sink=3):
+    p, cs = _arc(path)
+    L = cs[-1]
+    out = []
+    for i in range(n):
+        u = (i + 0.5) / n
+        s, sz = u * L, size(u)
+        d, nn = _normal(p, cs, s)
+        a = _at(p, cs, max(0, s - sz * 0.42)) - nn * sink
+        c = _at(p, cs, min(L, s + sz * 0.42)) - nn * sink
+        out.append([tuple(a), tuple(_at(p, cs, s) + nn * sz + d * sz * lean), tuple(c)])
+    return out
+
+
+def _scallop(a, b, toward, k=0.33):
+    """Festão da membrana da asa: curva de a até b, puxada em direção ao punho."""
+    m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    return [tuple(q) for q in bez(a, (m[0] + (toward[0] - m[0]) * k, m[1] + (toward[1] - m[1]) * k), b, n=14)]
+
+
+def _chain(*segs):
+    out = []
+    for s in segs:
+        out += [tuple(q) for q in (s if not out else s[1:])]
+    return out
+
+
+class VoraxLumen:
+    """O Vorax pintado a pincel no mesmo vocabulário dos deuses: Lúmen corrompido, de frente
+    e simétrico. O corpo tem a silhueta da túnica de Lúmen (com os raios), as asas repetem as
+    mangas erguidas, os chifres são os dele, a auréola virou um sol negro e as garras agarram
+    o símbolo da Luz contra o peito. Aguadas chapadas + contorno Stroke, como os deuses.
+
+    Desenhado em unidades de projeto (chão em y = 300, ~700 de altura) e mapeado no painel:
+    (x, y) -> (cx + x * k, ground + (y - 300) * k). Pinta-se parte a parte entre t0 e t0 + dur
+    (do sol ao fundo até o símbolo na frente); pronto, vira uma imagem em cache."""
+
+    W0 = 4.2 / 0.47                     # contorno em unidades de projeto (4.2 px na escala 0.47)
+
+    def __init__(self, cx, ground, k, t0=0.0, dur=2.4):
+        self.cx, self.ground, self.k = cx, ground, k
         self.t0, self.dur = t0, dur
-        rnd = random.Random(seed)
-        ow = max(2.5, self.h * 0.011)
-        outl.sort(key=ink.perimeter, reverse=True)
-        self.strokes = []
-        for i, lp in enumerate(outl):
-            a = t0 + 0.5 * dur * i / max(1, len(outl))
-            self.strokes.append(Stroke(lp, ow, a, min(1.4, max(0.3, ink.perimeter(lp) / 900)), closed=True))
-        for lp in det:
-            a = t0 + dur * (0.35 + 0.4 * rnd.random())
-            self.strokes.append(Stroke(lp, ow * 0.45, a, min(0.6, max(0.15, ink.perimeter(lp) / 500)), v=50,
-                                       closed=True))
-        self.end = max([st.t0 + st.dur for st in self.strokes] + [t0 + dur])
+        self.groups = []                # [[('fill', pts, v) | ('line', pts, w, v, closed) | ('glyph', ...)]]
+        self._build()
+        n = len(self.groups)
+        self.ops = []                   # (tempo, op) já em coordenadas do painel
+        for i, grp in enumerate(self.groups):
+            tg = t0 + 0.8 * dur * i / n
+            for op in grp:
+                if op[0] == 'fill':
+                    self.ops.append(('fill', tg, self.T(op[1]), op[2]))
+                elif op[0] == 'line':
+                    _, pts, w, v, closed = op
+                    self.ops.append(('stroke', tg, Stroke(self.T(pts), max(1.2, w * k), tg, 0.45, v=v, closed=closed)))
+                else:
+                    _, (gx, gy), size = op
+                    (px, py), = self.T([(gx, gy)])
+                    for st in glyph('luz', px, py, size * k, tg):
+                        self.ops.append(('stroke', tg, st))
+        self.end = max(t0 + dur, max(op[2].t0 + op[2].dur for op in self.ops if op[0] == 'stroke'))
         self.cache = None
 
-    def _wash_k(self, lt):
-        return clamp01((lt - self.t0 - 0.3 * self.dur) / (0.6 * self.dur))
+    def T(self, pts):
+        return [(self.cx + x * self.k, self.ground + (y - 300) * self.k) for x, y in pts]
 
-    def draw(self, L, lt, cx, cy):
-        if lt < self.t0:
+    # primitivas (cada grupo = uma parte pintada de uma vez) ------------------------------
+    def _g(self):
+        self.groups.append([])
+        return self.groups[-1]
+
+    def part(self, pts, v, w=None, lv=0):
+        self._g().extend([('fill', pts, v), ('line', pts, self.W0 if w is None else w, lv, True)])
+
+    def line(self, pts, w, v=0, grp=None):
+        (grp if grp is not None else self._g()).append(('line', pts, w, v, False))
+
+    def _build(self):
+        W0 = self.W0
+        P = lambda w: w / 0.47          # espessura em px (na escala de referência) -> projeto
+        # sol negro atrás (auréola escurecida e rachada)
+        c = (0, -235)
+        ring = circle_pts(*c, 140, 64)
+        g = self._g()
+        g += [('fill', ring, 150), ('line', ring, W0 * 0.6, 30, False)]
+        for k in range(16):
+            a = k * math.pi / 8 + 0.1
+            r1 = 200 if k % 2 else 175
+            self.line([(c[0] + 150 * math.cos(a), c[1] + 150 * math.sin(a)),
+                       (c[0] + r1 * math.cos(a), c[1] + r1 * math.sin(a))], W0 * 0.55, 40, grp=g)
+        self.line([(c[0] + 40, c[1] - 140), (c[0] + 20, c[1] - 90), (c[0] + 46, c[1] - 60)], P(2.2), 40, grp=g)
+        # cauda enrolada no chão (a barra da túnica)
+        tail = _chain(bez((120, 270), (260, 300), (360, 290), (380, 230), n=22),
+                      bez((380, 230), (392, 180), (340, 160), (320, 200), n=22))
+        self.part(_ribbon(tail, lambda u: 56 * (1 - u) + 10), 196)
+        tip = tail[-1]
+        self.part([(tip[0] - 14, tip[1] - 6), (tip[0] - 34, tip[1] + 34), (tip[0] + 24, tip[1] + 14)], 150, W0 * 0.8)
+        for sp in _spikes(_offset(tail, lambda u: (56 * (1 - u) + 10) / 2, 1)[2:-4], lambda u: 18 * (1 - u) + 6, 9):
+            self.part(sp, 165, W0 * 0.6)
+        # asas: espelho das mangas erguidas
+        for s in (-1, 1):
+            root_f, elbow, wrist = (s * 70, -70), (s * 230, -190), (s * 330, -300)
+            f = [(s * 470, -250), (s * 470, -140), (s * 420, -40), (s * 300, 40)]
+            wing = _chain(bez(root_f, (s * 150, -110), (s * 200, -170), elbow, n=22),
+                          bez(elbow, (s * 260, -230), (s * 300, -280), wrist, n=22),
+                          bez(wrist, (s * 380, -300), (s * 440, -290), f[0], n=22),
+                          _scallop(f[0], f[1], wrist), _scallop(f[1], f[2], wrist), _scallop(f[2], f[3], wrist),
+                          _scallop(f[3], (s * 110, 40), wrist))
+            self.part(wing, 194)
+            g = self.groups[-1]
+            for q in f[1:]:
+                self.line([tuple(p) for p in bez(wrist, ((wrist[0] + q[0]) / 2 - s * 10, (wrist[1] + q[1]) / 2), q, n=10)],
+                          W0 * 0.6, 60, grp=g)
+        # corpo = túnica de Lúmen (trapézio com ombros estreitos e barra larga), com os raios dela
+        robe = _chain(bez((-70, -80), (-110, 0), (-170, 160), (-150, 260), n=22),
+                      bez((-150, 260), (-50, 274), (50, 254), (150, 260), n=22),
+                      bez((150, 260), (170, 160), (110, 0), (70, -80), n=22),
+                      bez((70, -80), (30, -96), (-30, -96), (-70, -80), n=22))
+        self.part(robe, 212)
+        g = self.groups[-1]
+        for k in range(7):
+            self.line([(0, -40), (-120 + k * 40, 250)], P(2.0), 110, grp=g)
+        for k in range(5):                      # placas do ventre por cima dos raios
+            y, hw = 30 + k * 44, 60 + k * 16
+            self.line([tuple(p) for p in bez((-hw, y), (-hw * 0.4, y + 14), (hw * 0.4, y + 14), (hw, y), n=14)],
+                      P(2.0), 120, grp=g)
+        # pernas: coxas largas na frente do tronco, saindo da "barra"
+        for s in (-1, 1):
+            leg = [tuple(q) for q in ink.chaikin(np.array([(s * 70, 120), (s * 190, 140), (s * 200, 230), (s * 170, 300),
+                                                          (s * 90, 300), (s * 110, 240), (s * 70, 200)], float), 3)]
+            self.part(leg, 200)
+            g = self.groups[-1]
+            for k in range(3):
+                x0 = s * (98 + k * 26)
+                self.line([(x0, 298), (x0 - s * 4, 318)], W0 * 0.9, 0, grp=g)
+        # pescoço e cabeça (forma de escudo, como o capuz)
+        self.part(_ribbon([tuple(p) for p in bez((0, -70), (0, -120), (0, -160), (0, -190), n=10)],
+                          lambda u: 92 - 30 * u), 200)
+        g = self.groups[-1]
+        for k in range(4):
+            y = -100 - k * 24
+            self.line([(-40 + 4 * k, y), (40 - 4 * k, y)], P(1.8), 120, grp=g)
+        head = [tuple(q) for q in ink.chaikin(np.array([(-60, -268), (60, -268), (72, -226), (40, -178), (24, -150),
+                                                         (-24, -150), (-40, -178), (-72, -226)], float), 3)]
+        g = self._g()
+        for s in (-1, 1):                       # os chifres de Lúmen e as cristas das bochechas
+            self.line([tuple(p) for p in bez((s * 46, -258), (s * 92, -300), (s * 112, -336), (s * 78, -378), n=16)],
+                      W0 * 1.6, 0, grp=g)
+            self.line([tuple(p) for p in bez((s * 60, -222), (s * 96, -228), (s * 112, -240), (s * 122, -262), n=12)],
+                      W0 * 0.9, 20, grp=g)
+        self.part(head, 170)
+        g = self.groups[-1]
+        for s in (-1, 1):
+            g.append(('fill', [(s * 18, -222), (s * 44, -232), (s * 40, -214)], 20))
+            g.append(('fill', circle_pts(s * 11, -160, 5.5, 10), 30))
+        self.line([tuple(p) for p in bez((-24, -170), (-10, -164), (10, -164), (24, -170), n=8)], P(1.8), 60, grp=g)
+        # garras (mangas) segurando o símbolo da Luz contra o peito
+        self._g().append(('glyph', (0, 20), 72 / 0.47))
+        for s in (-1, 1):
+            arm = [tuple(p) for p in bez((s * 80, -40), (s * 120, 0), (s * 90, 40), (s * 52, 40), n=12)]
+            self.part(_ribbon(arm, lambda u: 30 - 10 * u), 198, W0 * 0.85)
+            g = self.groups[-1]
+            for k in range(3):
+                y = 26 + k * 10
+                self.line([(s * 52, y), (s * 36, y + 4)], W0 * 0.7, 0, grp=g)
+
+    def _paint(self, surf, lt, ox, oy, a):
+        for op in self.ops:
+            if op[0] == 'fill':
+                fa = clamp01((lt - op[1]) / 0.5) * a
+                if fa > 0:
+                    pygame.draw.polygon(surf, gray(op[3], fa), [(x + ox, y + oy) for x, y in op[2]])
+            else:
+                op[2].draw(surf, lt, ox, oy, a)
+
+    def draw(self, L, lt, ox, oy=0, a=1.0):
+        if lt < self.t0 or a <= 0:
             return
-        P = self.PAD
-        x0, y0 = int(cx - self.w / 2), int(cy - self.h / 2)
-        if lt >= self.end:
-            if self.cache is None:
-                c = pygame.Surface((self.w + 2 * P, self.h + 2 * P))
-                c.fill((255, 255, 255))
-                c.blit(self.wash, (P, P))
-                for st in self.strokes:
-                    st.draw(c, 99.0, P, P)
-                self.cache = c
-            L.blit(self.cache, (x0 - P, y0 - P), special_flags=pygame.BLEND_MULT)
+        if lt < self.end:
+            self._paint(L, lt, ox, oy, a)
             return
-        k = self._wash_k(lt)
-        if k > 0:
-            w = self.wash.copy()
-            w.set_alpha(int(255 * k))
-            L.blit(w, (x0, y0))
-        for st in self.strokes:
-            st.draw(L, lt, x0, y0)
+        if self.cache is None:
+            xs = [x for op in self.ops if op[0] == 'fill' for x, _ in op[2]]
+            ys = [y for op in self.ops if op[0] == 'fill' for _, y in op[2]]
+            pad = 20
+            self._c0 = (min(xs) - pad, min(ys) - pad)
+            self.cache = pygame.Surface((int(max(xs) - min(xs)) + 2 * pad, int(max(ys) - min(ys)) + 2 * pad),
+                                        pygame.SRCALPHA)
+            self.cache.fill((255, 255, 255, 0))
+            self._paint(self.cache, 99.0, -self._c0[0], -self._c0[1], 1.0)
+        img = self.cache
+        if a < 1:
+            img = img.copy()
+            img.set_alpha(int(255 * a))
+        L.blit(img, (self._c0[0] + ox, self._c0[1] + oy))
 
 
 # ------------------------------------------------------------------ papel
@@ -588,11 +759,10 @@ class Abertura(Scene):
         # achatar: linhas de velocidade (o golpe de cima para baixo)
         self.speed = [Stroke([(x, 60 + rnd.uniform(0, 60)), (x + rnd.uniform(-10, 10), 250 + rnd.uniform(0, 80))], 3,
                              1.2 + rnd.uniform(0, 0.4), 0.35, v=60) for x in range(-520, 540, 70)]
-        # o Vorax a pincel (traçado da ilustração do jogo), um por tamanho/painel
-        img = lambda hgt: self.assets.dragon_img(hgt)
-        self.ink_castigo = InkDragon(img(320), t0=4.3, dur=2.4, seed=2)
-        self.ink_vinganca = InkDragon(img(340), t0=0.3, dur=2.4, seed=3)
-        self.ink_cristais = InkDragon(img(150), t0=0.0, dur=1.2, seed=4)
+        # o Vorax a pincel (Lúmen corrompido), um por tamanho/painel: (centro x, chão, escala)
+        self.ink_castigo = VoraxLumen(0, 552, 0.47, t0=4.3, dur=2.4)
+        self.ink_vinganca = VoraxLumen(0, 470, 0.49, t0=0.3, dur=2.4)
+        self.ink_cristais = VoraxLumen(0, 371, 0.215, t0=0.0, dur=1.2)
         # o Vorax 3D do jogo (Fase IX), para sobrevoar o reino no achatamento
         from engine import model as MDL3
         self.vorax3d = MDL3.load_anim('vorax_anim')
@@ -964,12 +1134,12 @@ class Abertura(Scene):
         self.punish_vorax.draw(L, lt + 3, ox, a=1 - k)
         for st in self.punish_swirl:
             st.draw(L, lt, ox, a=1 - clamp01((lt - 6.4) / 0.8))
-        self.ink_castigo.draw(L, lt, ox, 330)
+        self.ink_castigo.draw(L, lt, ox)
 
     def _p_vinganca(self, L, lt, ox):
         for st in self.swirls:
             st.draw(L, lt, ox)
-        self.ink_vinganca.draw(L, lt, ox, 300 + 6 * math.sin(lt * 2))
+        self.ink_vinganca.draw(L, lt, ox, 6 * math.sin(lt * 2))
         for x, y, r, t0 in self.splat:
             k = clamp01((lt - t0) / 0.25)
             if k > 0:
@@ -1003,7 +1173,7 @@ class Abertura(Scene):
                     L.fill(gray(70), (ox + x, 382 + (x // 12 % 3) * 4, 10, 4))
 
     def _p_cristais(self, L, lt, ox):
-        self.ink_cristais.draw(L, lt, ox, 300)
+        self.ink_cristais.draw(L, lt, ox)
         for st, pts, t0 in self.cryst:
             st.draw(L, lt, ox)
             k = ease((lt - t0) / 1.5)

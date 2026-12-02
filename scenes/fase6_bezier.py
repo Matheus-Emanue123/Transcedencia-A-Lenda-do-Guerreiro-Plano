@@ -183,21 +183,27 @@ class Fase6(Phase):
                     surf.blit(brick, (x, y))
             surf.set_clip(clip)
             pygame.draw.rect(surf, (20, 10, 30), wr, 3)
+        end = self.pts[-1]
+        if L['goal'] == 'dragon':
+            # o Vorax fica sobre P3 (onde a bola de fogo chega em t = 1): o peito dele é o alvo.
+            # Desenhado antes dos anéis e dos pontos, para não esconder nenhum dos dois.
+            d = self.assets.dragon_img(180)
+            hx, hy = self.assets.DRAGON_HIT
+            r = d.get_rect(topleft=(end[0] - hx * d.get_width(), end[1] - hy * d.get_height()))
+            r.right = min(r.right, W - 6)
+            r.top = max(r.top, TOP + 4)
+            surf.blit(d, r.move(0, round(5 * math.sin(self.t * 1.7))))
         for i, rg in enumerate(L['rings']):
             col = C['green'] if i in self.passed else C['gold']
             k = 3 * math.sin(self.t * 3 + i)
             pygame.draw.circle(surf, col, rg, int(34 + k), 4)
             pygame.draw.circle(surf, col, rg, int(26 + k), 1)
-        # alvo
-        end = self.pts[-1]
+        # alvo (o Vorax já foi desenhado atrás dos anéis)
         if L['goal'] == 'crystal':
             y = end[1] + 5 * math.sin(self.t * 2)
             pts = [(end[0], y - 30), (end[0] + 18, y), (end[0], y + 30), (end[0] - 18, y)]
             pygame.draw.polygon(surf, (120, 220, 255), pts)
             pygame.draw.polygon(surf, (255, 255, 255), pts, 2)
-        else:
-            d = self.assets.dragon_img(170)
-            surf.blit(d, d.get_rect(midleft=(end[0] - 40, end[1] - 20 + 8 * math.sin(self.t * 1.7))))
         # mago com o cajado em P0
         p0 = self.pts[0]
         wz = self.assets.sprite('wizard', 4)
@@ -244,7 +250,7 @@ class Fase6(Phase):
         self.draw_panel(surf)
 
     def draw_panel(self, surf):
-        r = pygame.Rect(W - 470, 52, 456, 168)
+        r = pygame.Rect(14, 52, 456, 168)          # canto superior esquerdo: o alvo fica livre à direita
         panel(surf, r, alpha=225)
         L = LEVELS[self.li]
         n = len(self.pts) - 1

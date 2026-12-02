@@ -31,7 +31,8 @@ CREDITOS = (
     "Arte (todas de licença livre):\n"
     " • Personagens, masmorra e vilarejo: Kenney - 'Tiny Dungeon', 'Tiny Town' e "
     "'Pixel Platformer' (CC0) - www.kenney.nl\n"
-    " • Dragão Vorax: Cethiel - 'Dragon - Fully Animated' (CC0) - OpenGameArt.org\n"
+    " • Dragão Vorax 2D: pixel art feita para o jogo, nas proporções de Cethiel - 'Dragon - Fully Animated' "
+    "(CC0) - OpenGameArt.org\n"
     " • Músicas (CC0, OpenGameArt.org): RandomMind ('Kings Feast', 'The Bard's Tale', 'The Old Tower Inn', "
     "'Medieval Exploration', 'Market Day', 'Rejoicing'), cesisco ('Fantasy Choir'), legoluft ('Atmospheric Puzzles') "
     "e cynicmusic ('Dramatic Boss Encounter', 'Sirens in Darkness'); abertura: Trevor Lentz ('Of Stone', CC-BY 4.0).\n"
@@ -378,11 +379,38 @@ class Menu(Scene):
         if self.title.formed >= 1:
             self.intro += dt
 
+    # Vorax ao fundo: pixel 3x (corpo ~1.8x a altura dos personagens, que são 16 px * 6) e
+    # escurecido, para ficar em segundo plano. Atravessa o céu, some e volta pelo outro lado.
+    VORAX_SCALE = 3
+    VORAX_TINT = (108, 98, 124)      # multiplica as cores: ~40% do brilho, puxado para o azul da noite
+    VORAX_CROSS = 17.0               # segundos para atravessar a tela
+    VORAX_GAP = 5.0                  # pausa fora da tela antes de voltar
+    VORAX_FPS = 8                    # bater de asas (6 quadros: ~0.75 s por batida)
+
+    def _vorax_flight(self, surf):
+        t = self.t - 2.0
+        if t < 0:
+            return
+        cyc = self.VORAX_CROSS + self.VORAX_GAP
+        back = int(t // cyc) % 2 == 1                     # idas para a direita, voltas para a esquerda
+        u = (t % cyc) / self.VORAX_CROSS
+        if u >= 1:
+            return
+        frames = self.assets.dragon_flight(self.VORAX_SCALE, self.VORAX_TINT, flip=back)
+        f = frames[int(self.t * self.VORAX_FPS) % len(frames)]
+        w = f.get_width()
+        x = -w + u * (W + w)
+        if back:
+            x = W - u * (W + w)
+        y = 250 + 26 * math.sin(u * 2 * math.pi + (1.3 if back else 0)) - f.get_height() / 2
+        surf.blit(f, (int(x), int(y)))
+
     def _bg(self, surf):
         surf.fill((12, 10, 22))
         for x, y, s in self.stars:
             b = 120 + int(100 * math.sin(self.t * 2 + x))
             surf.fill((b, b, min(255, b + 30)), (x, y, s, s))
+        self._vorax_flight(surf)
         # cubo: "morph" entre projeção ortográfica achatada (2D) e perspectiva (3D)
         k = 0.5 + 0.5 * math.sin(self.t * 0.6)
         M = cg.Ry(self.t * 30) @ cg.Rx(25 + 10 * math.sin(self.t * 0.7))
@@ -411,15 +439,13 @@ class Menu(Scene):
                 self.sub_img.set_alpha(a)
                 surf.blit(self.sub_sh, (r.x + 2, r.y + 2))
                 surf.blit(self.sub_img, r)
-            # personagens: deslizam das laterais (e o dragão de baixo) aparecendo aos poucos
+            # personagens: deslizam das laterais aparecendo aos poucos (o Vorax voa ao fundo, em _bg)
             k = self._ease((self.intro - self.CHAR_T) / self.CHAR_D)
             if k > 0:
                 knight = self._faded(self.assets.sprite('knight', 6), k)
                 wiz = self._faded(self.assets.sprite('wizard', 6, flip=True), k)
                 surf.blit(knight, (W // 2 - 340 - 80 * (1 - k), 360 + 6 * math.sin(self.t * 3)))
                 surf.blit(wiz, (W // 2 + 244 + 80 * (1 - k), 360 + 6 * math.sin(self.t * 3 + 1)))
-                drg = self._faded(self.assets.dragon_img(150), k)
-                surf.blit(drg, (W - drg.get_width() - 30, H - 190 + 60 * (1 - k) + 8 * math.sin(self.t * 1.3)))
             # botões: sobem e aparecem um de cada vez
             for i, b in enumerate(self.buttons):
                 k = self._ease((self.intro - self.BTN_T - i * self.BTN_STEP) / self.BTN_D)

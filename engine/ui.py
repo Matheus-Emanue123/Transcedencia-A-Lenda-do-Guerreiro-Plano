@@ -264,9 +264,8 @@ class Dialog:
             pygame.draw.rect(surf, (20, 16, 24), frame, border_radius=8)
             pygame.draw.rect(surf, C['border'], frame, 2, border_radius=8)
             if spr == 'dragon':
-                img = self.assets.dragon_img(100)
-                img = img.subsurface((0, 0, min(img.get_width(), 110), 100))
-                surf.blit(img, (frame.x + 5, frame.y + 10))
+                img = self.assets.dragon_portrait(108)            # cabeça do Vorax em pixel art
+                surf.blit(img, img.get_rect(center=frame.center))
             else:
                 img = self.assets.sprite(spr, 6)
                 surf.blit(img, img.get_rect(center=frame.center))
