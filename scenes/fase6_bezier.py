@@ -187,12 +187,15 @@ class Fase6(Phase):
         if L['goal'] == 'dragon':
             # o Vorax fica sobre P3 (onde a bola de fogo chega em t = 1): o peito dele é o alvo.
             # Desenhado antes dos anéis e dos pontos, para não esconder nenhum dos dois.
+            # Batendo a asa em loop (quadros com o mesmo canto de cima à esquerda do parado): o
+            # retângulo do parado posiciona, o quadro animado é desenhado no mesmo canto.
             d = self.assets.dragon_img(180)
             hx, hy = self.assets.DRAGON_HIT
             r = d.get_rect(topleft=(end[0] - hx * d.get_width(), end[1] - hy * d.get_height()))
-            r.right = min(r.right, W - 6)
+            fl = self.assets.dragon_flap_img(180, self.t)
+            r.right = min(r.right, W - 6 - (fl.get_width() - d.get_width()))
             r.top = max(r.top, TOP + 4)
-            surf.blit(d, r.move(0, round(5 * math.sin(self.t * 1.7))))
+            surf.blit(fl, r.move(0, round(4 * math.sin(self.t * 1.7))).topleft)
         for i, rg in enumerate(L['rings']):
             col = C['green'] if i in self.passed else C['gold']
             k = 3 * math.sin(self.t * 3 + i)

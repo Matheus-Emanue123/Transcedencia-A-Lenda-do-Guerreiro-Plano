@@ -69,6 +69,14 @@ class Assets:
             self.dragon_head = pygame.image.load(os.path.join(ASSETS, 'sprites', 'vorax_retrato.png')).convert_alpha()
         except Exception:
             self.dragon_head = self.dragon.subsurface((0, 0, 30, 30)).copy()
+        # o parado batendo a asa (tools/gerar_vorax_asas.py): 8 quadros com o mesmo canto de cima à
+        # esquerda do parado (alguns pixels mais largos à direita, onde a ponta da asa sai)
+        try:
+            sheet = pygame.image.load(os.path.join(ASSETS, 'sprites', 'vorax_asas.png')).convert_alpha()
+            fw = sheet.get_width() // 8
+            self.dragon_flap = [sheet.subsurface((i * fw, 0, fw, sheet.get_height())).copy() for i in range(8)]
+        except Exception:
+            self.dragon_flap = [self.dragon]
         try:
             sheet = pygame.image.load(os.path.join(ASSETS, 'sprites', 'vorax_voo.png')).convert_alpha()
             fw = sheet.get_width() // 6
@@ -157,6 +165,15 @@ class Assets:
         if key not in self._cache:
             s = self._pixel_scale(self.dragon, k)
             self._cache[key] = pygame.transform.flip(s, True, False) if flip else s
+        return self._cache[key]
+
+    def dragon_flap_img(self, height, t, fps=10.0):
+        """Quadro do Vorax batendo a asa no instante t (mesma escala de dragon_img)."""
+        k = max(1, round(height / self.dragon.get_height()))
+        i = int(t * fps) % len(self.dragon_flap)
+        key = ('dragon_flap', k, i)
+        if key not in self._cache:
+            self._cache[key] = self._pixel_scale(self.dragon_flap[i], k)
         return self._cache[key]
 
     # ponto do sprite parado (fração da largura, da altura) atingido pelos ataques: o peito
