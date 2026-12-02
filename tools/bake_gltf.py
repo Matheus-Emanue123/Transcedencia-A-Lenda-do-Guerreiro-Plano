@@ -640,6 +640,12 @@ if __name__ == '__main__':
             bake_static(os.path.join(ROOT, 'assets/models/src/limbo', src + '.glb'),
                         os.path.join(ROOT, 'assets/models', dst + '.npz'), hi, lo, rot=rot, thin=(),
                         height=h[0] if h else 1.0)
+    elif len(sys.argv) == 2 and sys.argv[1] == 'aldeoes':      # aldeões 3D (Kenney, Mini Characters)
+        # andar, parado e aceno (Fase IX) + correr e pular (o menu depois do fim: os aldeões brincando)
+        for src in ('male-a', 'male-c', 'female-a', 'female-c', 'female-e', 'worker'):
+            bake(os.path.join(ROOT, 'assets/models/src/aldeoes', f'character-{src}.glb'),
+                 os.path.join(ROOT, 'assets/models', 'aldeao_' + src.replace('-', '_') + '.npz'),
+                 fps=15, cells=12, keep=['idle', 'walk', 'emote-yes', 'sprint', 'jump'])
     elif len(sys.argv) == 2 and sys.argv[1] == 'santuario':    # só as peças dos santuários
         for src, dst, hi, lo, recolor, yaw, cen in SANTUARIO:
             bake_piece(os.path.join(ROOT, 'assets/models/src/santuario', src + '.glb'),

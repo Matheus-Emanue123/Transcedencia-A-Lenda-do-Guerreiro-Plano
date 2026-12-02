@@ -7,3 +7,12 @@ trailer/*.wav
 
 # progresso e configuracoes locais de cada jogador
 save.json
+
+# créditos: trilha com direitos autorais (cada um coloca a sua em assets/music/creditos.*)
+assets/music/creditos.*
+# fontes dos assets da Planícia transcendida (o jogo usa as versões convertidas em assets/models/realista e assets/textures)
+assets/models/src/megakit/
+assets/models/src/realista/
+assets/textures/src_polyhaven/
+# fichas de design e imagens de comparação (fora do jogo)
+design/

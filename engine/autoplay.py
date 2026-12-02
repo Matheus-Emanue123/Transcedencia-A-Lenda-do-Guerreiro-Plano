@@ -760,6 +760,12 @@ class Driver:
         self.finished = True
         self.key(K.K_SPACE, ' ')
 
+    # ------------------------------------------------------------ créditos
+    def s_creditos(self, sc):
+        self.say('Créditos finais')
+        yield lambda: sc.t >= sc.total
+        self.finished = True
+
     # ------------------------------------------------------------ final
     def s_ending(self, sc):
         self.say('Epílogo')

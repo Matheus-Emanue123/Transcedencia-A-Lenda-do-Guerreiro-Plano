@@ -25,6 +25,7 @@ NOMES = [
 CREDITOS = (
     "TRANSCENDÊNCIA - A Lenda do Cavaleiro Plano\n"
     "Trabalho final de Computação Gráfica - CEFET-MG (Prof. Dr. Raulivan Rodrigo)\n\n"
+    "Ideia original e design dos Deuses e das armas: Matheus Emanuel (desenhos no tablet).\n\n"
     "Programação e algoritmos: implementados do zero em Python + pygame (rasterização, "
     "cores, chroma key, matrizes homogêneas, window/viewport, Bézier, projeções, câmera "
     "lookAt, superfícies de revolução e um pipeline 3D em software).\n\n"
@@ -35,7 +36,8 @@ CREDITOS = (
     "(CC0) - OpenGameArt.org\n"
     " • Músicas (CC0, OpenGameArt.org): RandomMind ('Kings Feast', 'The Bard's Tale', 'The Old Tower Inn', "
     "'Medieval Exploration', 'Market Day', 'Rejoicing'), cesisco ('Fantasy Choir'), legoluft ('Atmospheric Puzzles') "
-    "e cynicmusic ('Dramatic Boss Encounter', 'Sirens in Darkness'); abertura: Trevor Lentz ('Of Stone', CC-BY 4.0).\n"
+    "e cynicmusic ('Dramatic Boss Encounter', 'Sirens in Darkness'); abertura: Trevor Lentz ('Of Stone', CC-BY 4.0); créditos finais: Jeremy Zuckerman, "
+    "tema de encerramento de A Lenda de Korra (© Nickelodeon, uso acadêmico sem fins comerciais).\n"
     " • Efeitos sonoros (CC0): Kenney (RPG Audio, Impact, Interface, UI Audio, Music Jingles, Digital Audio, "
     "Sci-fi Sounds) e OpenGameArt: untamedpixels (150 Combat SFX: lentikula, Kenney, Kronbits, CoMiGo), trazzz123, rubberduck, Julien Matthey, AntumDeluge, Almitory, Ogrebane, IgnasD, "
     "themightyglider, VishwaJai, StarNinjas, Darsycho, Thimras, isaiah658, JaggedStone, SketchMan3, pyranostudios, PagDev (fogo dos braseiros), eugeneloza e Nocturnal_Vanguard (sussurros); "
@@ -64,7 +66,7 @@ class Menu(Scene):
         labels = [('Iniciar Jornada', self.novo), ('Continuar', self.continuar),
                   ('Selecionar Fase', lambda: self.set_mode('select')),
                   ('Configurações', lambda: self.set_mode('settings')),
-                  ('Créditos', lambda: self.set_mode('credits')), ('Sair', self.sair)]
+                  ('Créditos', self.creditos), ('Sair', self.sair)]
         self.buttons = [Button((bx, 290 + i * 60, 320, 50), lab, cb) for i, (lab, cb) in enumerate(labels)]
         # painel de configurações: qualidade gráfica (dois cartões) e FPS
         self.gfx_cards = [
@@ -96,6 +98,12 @@ class Menu(Scene):
             b = Button((W // 2 - 320 + i * 220, 500, 200, 46), lab, (lambda k=n: self.set_msaa(k)), size=20)
             b.key = n
             self.msaa_buttons.append(b)
+        # Planícia transcendida (Fase IX depois do Limbo): árvores texturizadas, shadow mapping e reflexo nos lagos
+        self.real_buttons = []
+        for i, (k, lab) in enumerate((('auto', 'Automática'), ('sim', 'Ligada'), ('nao', 'Desligada'))):
+            b = Button((W // 2 - 320 + i * 220, 574, 200, 38), lab, (lambda k=k: self.set_realista(k)), size=18)
+            b.key = k
+            self.real_buttons.append(b)
         self._gpu_status = None
         # abas da tela de configurações
         self.tab = 'gfx'
@@ -133,6 +141,20 @@ class Menu(Scene):
         sub = 'A Lenda do Cavaleiro Plano'
         self.sub_img = font(32).render(sub, True, C['parch'])
         self.sub_sh = font(32).render(sub, True, (0, 0, 0))
+        # depois de transcender (Fase IX concluída), o fundo é a própria Planícia 3D restaurada, com os
+        # aldeões brincando (scenes/planicia_viva.py); antes disso, o céu de pixels com o cubo
+        self.viva = None
+        if 9 in done:
+            try:
+                from scenes import planicia_viva
+                self.viva = planicia_viva.get(game)
+            except Exception as e:
+                print('[Menu] sem o fundo 3D de Planícia:', e)
+        if self.viva is not None:
+            self.veil = pygame.Surface((W, H), pygame.SRCALPHA)
+            for y in range(H):
+                a = 150 * max(0.0, 1 - y / 300) ** 1.6 + 120 * max(0.0, (y - H + 170) / 170) ** 1.4
+                pygame.draw.line(self.veil, (10, 8, 20, int(min(200, a))), (0, y), (W, y))
 
     @staticmethod
     def _ease(t):
@@ -258,14 +280,29 @@ class Menu(Scene):
             b.selected = b.key == msaa
             b.enabled = cur == 'gpu'
             b.draw(surf)
+        text(surf, 'Planícia transcendida: árvores texturizadas, sombras e reflexos (Automática: só em placa dedicada)',
+             (W // 2, 556), 16, C['parch'], center=True)
+        real = st.get('realista', 'auto')
+        for b in self.real_buttons:
+            b.selected = b.key == real
+            b.enabled = cur == 'gpu'
+            b.draw(surf)
         note = ('Sem a GPU, a Fase IX usa o renderizador por software automaticamente.' if not ok else
                 'Vale ao entrar na Fase IX. As demais cenas continuam no renderizador por software.')
-        text(surf, note, (W // 2, 585), 16, C['dim'], center=True)
+        text(surf, note, (W // 2, 626), 15, C['dim'], center=True)
 
     def set_render(self, key):
         if self.game.settings.get('render', 'gpu') != key:
             self.game.set_setting('render', key)
             audio.sfx('powerup' if key == 'gpu' else 'page')
+
+    def set_realista(self, k):
+        if self.game.settings.get('realista', 'auto') != k:
+            self.game.set_setting('realista', k)
+            audio.sfx('page')
+            v = getattr(self.game, '_planicia_viva', None)
+            if v is not None:
+                v.set_realista(True)          # o fundo do menu segue a escolha na hora
 
     def set_msaa(self, n):
         if self.game.settings.get('msaa', 0) != n:
@@ -328,6 +365,12 @@ class Menu(Scene):
     def sair(self):
         self.game.running = False
 
+    def creditos(self):
+        """Os créditos finais animados (os cinco deuses no pergaminho); terminam de volta no menu."""
+        audio.sfx('book_open')
+        from scenes import creditos
+        self.game.goto(lambda g: creditos.Creditos(g))
+
     # tempos da entrada (contados a partir do título formado)
     CHAR_T, CHAR_D = 0.0, 0.8                  # personagens
     BTN_T, BTN_STEP, BTN_D = 0.7, 0.13, 0.45   # botões, um depois do outro
@@ -361,7 +404,7 @@ class Menu(Scene):
                 self.mute_button.handle(e)
                 self.test_button.handle(e)
             elif self.tab == 'render':
-                for b in self.render_buttons + self.msaa_buttons:
+                for b in self.render_buttons + self.msaa_buttons + self.real_buttons:
                     b.handle(e)
             else:
                 for b in self.gfx_buttons:
@@ -375,6 +418,8 @@ class Menu(Scene):
 
     def update(self, dt):
         self.t += dt
+        if self.viva is not None:
+            self.viva.step(dt)
         self.title.update(dt)
         if self.title.formed >= 1:
             self.intro += dt
@@ -406,6 +451,10 @@ class Menu(Scene):
         surf.blit(f, (int(x), int(y)))
 
     def _bg(self, surf):
+        if self.viva is not None:
+            self.viva.render(surf)
+            surf.blit(self.veil, (0, 0))
+            return
         surf.fill((12, 10, 22))
         for x, y, s in self.stars:
             b = 120 + int(100 * math.sin(self.t * 2 + x))
@@ -441,7 +490,7 @@ class Menu(Scene):
                 surf.blit(self.sub_img, r)
             # personagens: deslizam das laterais aparecendo aos poucos (o Vorax voa ao fundo, em _bg)
             k = self._ease((self.intro - self.CHAR_T) / self.CHAR_D)
-            if k > 0:
+            if k > 0 and self.viva is None:            # transcendido: Planícia 3D no lugar dos sprites (Vorax selado)
                 knight = self._faded(self.assets.sprite('knight', 6), k)
                 wiz = self._faded(self.assets.sprite('wizard', 6, flip=True), k)
                 surf.blit(knight, (W // 2 - 340 - 80 * (1 - k), 360 + 6 * math.sin(self.t * 3)))

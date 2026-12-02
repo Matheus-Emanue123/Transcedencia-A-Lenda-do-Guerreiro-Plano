@@ -1,0 +1,9 @@
+Céu e texturas de chão da Planícia transcendida (Fase IX, depois do Limbo) - Poly Haven (https://polyhaven.com)
+Licença: Creative Commons Zero (CC0 1.0) - domínio público - https://creativecommons.org/publicdomain/zero/1.0/
+
+- "Kloofendal 48d Partly Cloudy (Pure Sky)" - https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+  panorama do céu (versão tonemapped JPG, reduzida a 4096 x 2048) -> assets/textures/ceu_planicia.jpg
+- "Leafy Grass" - https://polyhaven.com/a/leafy_grass  -> assets/textures/chao_detalhe.png (só a luminância)
+- "Dirt Floor" - https://polyhaven.com/a/dirt_floor    -> assets/textures/caminho_detalhe.png (só a luminância)
+
+Fontes em assets/textures/src_polyhaven; preparadas por: python tools/bake_ceu_chao.py

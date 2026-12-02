@@ -360,6 +360,7 @@ class Fase9(Phase):
         self.dim_target = 0.0
         self.vfires = []
         self.shadow_mesh = None
+        self.realista = False                       # Planícia transcendida (depois do Limbo): set_realista
         self.cam_blend = 0.0
         self._dt = 1 / 60
         self.base_concept = (self.concept_title, self.concept)
@@ -1064,7 +1065,9 @@ class Fase9(Phase):
             pick = self.full(m) if self.gpu or m not in simple else (m.lod or m)
             groups.setdefault(key, []).append((pick, M, x, z))
         for tr in self.veg:
-            key = (math.floor(tr['x'] / 24), math.floor(tr['z'] / 24))
+            # a vegetação fica em blocos próprios: na Planícia transcendida ela é trocada pelas árvores
+            # texturizadas (set_realista) sem refazer os blocos das construções
+            key = ('veg', math.floor(tr['x'] / 24), math.floor(tr['z'] / 24))
             groups.setdefault(key, []).append((self.full(tr['m']), tr['M'], tr['x'], tr['z']))
 
         def merge(items):
@@ -1084,6 +1087,7 @@ class Fase9(Phase):
             mesh = merge(items)
             bc = (mesh[0].min(axis=0) + mesh[0].max(axis=0)) / 2      # esfera envolvente do bloco
             self.chunks.append({'c': c, 'r': rad, 'far': key == 'far', 'bc': tuple(bc),
+                                'veg': isinstance(key, tuple) and key[0] == 'veg',
                                 'br': float(np.linalg.norm(mesh[0] - bc, axis=1).max()) * 1.05, 'mesh': mesh})
 
     def open_ground(self, x, z, margin=0.0):
@@ -1787,6 +1791,7 @@ class Fase9(Phase):
         self.state = 'restore'
         self.portal = None
         self.flash = 1.0
+        self.set_realista(True)                   # o clarão do portal esconde a troca
         audio.sfx('portal_whoosh', 1.0)
         self.go_to_plaza(quiet=True)
         self.start_epilogue(back=True)
@@ -1871,6 +1876,263 @@ class Fase9(Phase):
     def croma_paint(self, n):
         self.croma_n = n
         self.update_dim()
+
+    # ================================================================ PLANÍCIA TRANSCENDIDA
+    # vegetação antiga -> modelos texturizados: Stylized Nature MegaKit (mk_*) e pacotes do Poly Pizza (Quaternius, CC0)
+    MK_TREES = ['mk_commontree_1', 'mk_commontree_2', 'mk_commontree_3', 'mk_commontree_4', 'mk_commontree_5']
+    REAL_VEG = {
+        'oak': MK_TREES,
+        'oak_autumn': ['outono_1', 'bordo_2', 'bordo_4', 'bordo_5'],
+        'pine': ['mk_pine_1', 'mk_pine_2', 'mk_pine_3', 'mk_pine_4', 'mk_pine_5'],
+        'bush': ['mk_bush_common_flowers', 'arbusto_2', 'arbusto_flor_1'],
+        'cursed_tree': ['mk_twistedtree_1', 'mk_twistedtree_2', 'mk_twistedtree_3', 'mk_twistedtree_4',
+                        'mk_twistedtree_5'],                     # a maldição de Vorax se desfez
+        'dead_tree': MK_TREES,
+    }
+    REAL_SCALE = {'bush': 1.25, 'cursed_tree': 0.95, 'pine': 0.95}
+    # vegetação rasteira (MegaKit): (modelo, altura em m, vento, lança sombra)
+    COVER = {
+        'grama': [('mk_grass_common_short', 0.40, 1.6), ('mk_grass_common_tall', 0.56, 1.8),
+                  ('mk_grass_wispy_short', 0.38, 1.6), ('mk_grass_wispy_tall', 0.52, 1.8)],
+        'flor': [('mk_flower_3_group', 0.62, 1.2), ('mk_flower_4_group', 0.70, 1.2), ('mk_flower_3_single', 0.55, 1.3),
+                 ('mk_flower_4_single', 0.62, 1.3), ('mk_clover_1', 0.30, 1.0), ('mk_clover_2', 0.32, 1.0)],
+        'mato': [('mk_fern_1', 0.85, 0.9), ('mk_plant_1', 0.55, 1.0), ('mk_plant_1_big', 1.1, 0.8),
+                 ('mk_mushroom_common', 0.28, 0.0), ('mk_mushroom_laetiporus', 0.32, 0.0)],
+        'pedra': [('mk_pebble_round_1', 0.07, 0.0), ('mk_pebble_round_3', 0.07, 0.0), ('mk_pebble_square_2', 0.09, 0.0),
+                  ('mk_pebble_square_5', 0.08, 0.0), ('mk_rock_medium_1', 1.0, 0.0), ('mk_rock_medium_3', 1.1, 0.0)],
+    }
+    COVER_R = {'grama': 26.0, 'flor': 42.0, 'mato': 46.0, 'pedra': 50.0, 'pedra_g': 80.0, 'pedra_c': 50.0,
+               'bosque': 150.0, 'moita': 90.0, 'campo': 48.0}
+    GRASS_TINT = (0.40, 0.66, 0.27)                       # a grama do MegaKit é branca: o shader dele a pinta
+
+    def set_realista(self, on):
+        """Depois do Limbo, com as cinco Artes de volta, Planícia ganha uma camada a mais de realidade: árvores
+        texturizadas que balançam ao vento, sombras por shadow mapping e reflexo do mundo nos lagos. Só na
+        renderização pela GPU (e se não foi desligado em Configurações)."""
+        # 'auto' (padrão): só numa placa de vídeo dedicada - na integrada (Intel) o quadro fica pesado demais
+        pref = self.game.settings.get('realista', 'auto')
+        vendor = str(getattr(self.r, 'info', {}).get('GL_VENDOR', '')).lower() if self.gpu else ''
+        allowed = pref is True or pref == 'sim' or (pref == 'auto' and 'intel' not in vendor)
+        on = bool(on and self.gpu and allowed)
+        if on:
+            try:
+                from engine import texmodel
+                if not texmodel.exists():
+                    on = False
+                else:
+                    names = sorted({n for lst in self.REAL_VEG.values() for n in lst})
+                    for n in names:
+                        parts, rad = texmodel.load(n)
+                        self.r.tex_model(n, parts, rad)
+                    self.build_cover(texmodel)
+                    self.real_veg = []
+                    for i, tr in enumerate(self.veg):
+                        lst = self.REAL_VEG.get(tr['kind'])
+                        if not lst:
+                            continue
+                        h = int(abs(tr['x'] * 7.3 + tr['z'] * 13.1 + i * 3.7))
+                        name = lst[h % len(lst)]
+                        k = tr['s'] * self.REAL_SCALE.get(tr['kind'], 1.0)
+                        M = cg.T3(tr['x'], 0, tr['z']) @ cg.Ry(tr['ry']) @ cg.S3(k, k, k)
+                        wind = 0.5 if tr['kind'] == 'bush' else 1.0
+                        self.real_veg.append((name, M, tr['x'], tr['z'], wind, (h % 628) / 100.0, k))
+            except Exception as e:
+                print('[Fase IX] Planícia transcendida indisponível:', e)
+                on = False
+        self.realista = on
+        if self.gpu:
+            self.r.fx_shadows = on
+            self.r.fx_reflect = on
+            self.r.refl_y = WATER_Y
+            self.r.look = on                      # luz de céu, oclusão de ambiente e pós-processamento
+            if on:
+                self.setup_sky_ground()
+            if not hasattr(self, '_fog_base'):
+                self._fog_base = self.r.fog_color
+            self.r.fog_color = (196, 208, 226) if on else self._fog_base
+
+    def setup_sky_ground(self):
+        """Céu em panorama (Poly Haven, CC0) e texturas de detalhe no gramado e no caminho."""
+        import json
+        r = self.r
+        tdir = os.path.join(ASSETS, 'textures')
+        try:
+            if r.sky_tex is None:
+                with open(os.path.join(tdir, 'ceu_planicia.json')) as f:
+                    info = json.load(f)
+                r.set_skybox(pygame.image.load(os.path.join(tdir, 'ceu_planicia.jpg')), info['sun_u'])
+            r.set_ground_detail(pygame.image.load(os.path.join(tdir, 'chao_detalhe.png')),
+                                pygame.image.load(os.path.join(tdir, 'caminho_detalhe.png')))
+        except Exception as e:
+            print('[Fase IX] céu/chão da Planícia transcendida:', e)
+        r.mark_ground(self.ground[0], 1)
+        r.mark_ground(self.far_ground[0], 1)
+        r.mark_ground(self.path[0], 2)
+
+    def draw_real_veg(self, r, eye, cut):
+        r.time = self.t
+        for name, M, x, z, wind, ph, k in self.real_veg:
+            if abs(x - eye[0]) > cut or abs(z - eye[2]) > cut:
+                continue
+            r.tmesh(name, M, wind, ph)
+        # vegetação rasteira: blocos de 12 m perto da câmera (descarte por bloco)
+        cs = self.cover_cell
+        for kind, rad in self.COVER_R.items():
+            cells = self.cover.get(kind) or {}
+            i0, i1 = math.floor((eye[0] - rad) / cs), math.floor((eye[0] + rad) / cs)
+            j0, j1 = math.floor((eye[2] - rad) / cs), math.floor((eye[2] + rad) / cs)
+            for i in range(i0, i1 + 1):
+                for j in range(j0, j1 + 1):
+                    cell = cells.get((i, j))
+                    if not cell:
+                        continue
+                    cx, cz = (i + 0.5) * cs, (j + 0.5) * cs
+                    if math.hypot(cx - eye[0], cz - eye[2]) > rad + cs * 0.71:
+                        continue
+                    if not r.visible((cx, 0.5, cz), cs * 0.75 + 1.0):
+                        continue
+                    for name, inst in cell.items():
+                        r.tmesh_many(name, inst)
+
+    def build_cover(self, texmodel):
+        """Espalha a vegetação rasteira do MegaKit pelo chão livre (um tapete de grama, flores, trevos, samambaias e
+        cogumelos perto das árvores, pedrinhas), uma vez, guardada por blocos de 12 m como arrays de instâncias
+        prontos para a GPU. Os testes de chão livre são vetorizados (numpy): ~100 mil pontos em menos de 1 s."""
+        if getattr(self, 'cover', None):
+            return
+        rng = np.random.default_rng(77)
+        for kind, lst in self.COVER.items():
+            for name, h, wind in lst:
+                parts, rad = texmodel.load(name)
+                if kind == 'grama':
+                    parts = [dict(p, col=self.GRASS_TINT) for p in parts]
+                fade = self.COVER_R[kind] if kind in ('grama', 'flor', 'mato') else 0.0
+                self.r.tex_model(name, parts, rad, casts=kind in ('mato', 'pedra'), fade=fade)
+        x0, x1, z0, z1 = WORLD
+        step = 0.78
+        gx, gz = np.meshgrid(np.arange(x0 + 2, x1 - 2, step), np.arange(z0 + 2, z1 - 2, step), indexing='ij')
+        X = (gx + rng.uniform(-0.38, 0.38, gx.shape)).ravel()
+        Z = (gz + rng.uniform(-0.38, 0.38, gz.shape)).ravel()
+
+        def free_mask(X, Z, m):
+            ok = ~((np.abs(X) < 2.4 + m) & (Z > PATH_Z[0] - 1) & (Z < PATH_Z[1] + 1))
+            bx0, bx1, bz0, bz1 = CASTLE_BOX
+            ok &= ~((X > bx0 - 1 - m) & (X < bx1 + 1 + m) & (Z > bz0 - 1 - m) & (Z < bz1 + 1 + m))
+            for cx, cz, ax, az in LAKES:
+                ok &= ((X - cx) / (ax + 1.8 + m)) ** 2 + ((Z - cz) / (az + 1.8 + m)) ** 2 >= 1
+            for cx, cz, rr in list(self.colliders) + [(f['x'], f['z'], f['s'] * 0.6) for f in self.flat]:
+                ok &= (X - cx) ** 2 + (Z - cz) ** 2 >= (rr + 0.5) ** 2
+            for d in self.decor:
+                ok &= (X - d['x']) ** 2 + (Z - d['z']) ** 2 >= 2.5 ** 2
+            return ok
+        ok = free_mask(X, Z, 0.2)
+        X, Z = X[ok], Z[ok]
+        V = rng.random(len(X))
+        # perto de árvores: samambaias, plantas e cogumelos
+        TX = np.array([tr['x'] for tr in self.veg]) if self.veg else np.zeros(1)
+        TZ = np.array([tr['z'] for tr in self.veg]) if self.veg else np.zeros(1)
+        near = np.zeros(len(X), bool)
+        for tx, tz in zip(TX, TZ):
+            near |= (X - tx) ** 2 + (Z - tz) ** 2 < 36.0
+        cs = self.cover_cell = 12.0
+        self.cover = {k: {} for k in self.COVER}
+
+        def put(kind, sel, hmul=(0.8, 1.25)):
+            lst = self.COVER[kind]
+            xs, zs = X[sel], Z[sel]
+            n = len(xs)
+            if not n:
+                return
+            pick = rng.integers(0, len(lst), n)
+            ang = rng.uniform(0, 2 * np.pi, n)
+            hs = np.array([lst[k][1] for k in pick]) * rng.uniform(*hmul, n)
+            winds = np.array([lst[k][2] for k in pick])
+            c, s_ = np.cos(ang), np.sin(ang)
+            # matriz T(x,0,z)·Ry·S(h) por colunas (16 valores) + vento + fase
+            rows = np.zeros((n, 18), np.float32)
+            wide = hs * (1.45 if kind == 'grama' else 1.0)       # touceiras mais largas: se encostam num tapete
+            rows[:, 0], rows[:, 2] = c * wide, -s_ * wide
+            rows[:, 5] = hs * rng.uniform(0.85, 1.15, n)
+            rows[:, 8], rows[:, 10] = s_ * wide, c * wide
+            rows[:, 12], rows[:, 14], rows[:, 15] = xs, zs, 1.0
+            rows[:, 16], rows[:, 17] = winds, rng.uniform(0, 6.28, n)
+            ci, cj = np.floor(xs / cs).astype(np.int64), np.floor(zs / cs).astype(np.int64)
+            code = ((ci + 1000) * 2000 + (cj + 1000)) * 64 + pick          # (bloco, modelo) num inteiro: agrupa por ordenação
+            order = np.argsort(code, kind='stable')
+            code, rows = code[order], rows[order]
+            cuts = np.flatnonzero(np.diff(code)) + 1
+            for seg, c0 in zip(np.split(rows, cuts), code[np.r_[0, cuts]]):
+                k = int(c0 % 64)
+                cell = int(c0 // 64)
+                key = (cell // 2000 - 1000, cell % 2000 - 1000)
+                self.cover[kind].setdefault(key, {})[lst[k][0]] = seg
+        put('grama', V < 0.80)
+        put('flor', (V >= 0.80) & (V < 0.855), (0.85, 1.2))
+        put('mato', (V >= 0.855) & (V < 0.92) & near, (0.8, 1.3))
+        put('pedra', (V >= 0.92) & (V < 0.925), (0.8, 1.6))
+        # pedras maiores pelo campo e pedrinhas na beira do caminho
+        bx = rng.uniform(x0 + 4, x1 - 4, 400)
+        bz = rng.uniform(z0 + 4, z1 - 4, 400)
+        okb = free_mask(bx, bz, 1.6)
+        X, Z = bx[okb][:120], bz[okb][:120]
+        lst_all = self.COVER['pedra']
+        self.COVER['pedra_g'] = lst_all[4:]
+        self.cover['pedra_g'] = {}
+        put('pedra_g', np.ones(len(X), bool), (0.7, 1.4))
+        zs = np.arange(PATH_Z[0] + 2, PATH_Z[1] - 2, 1.1)
+        side = np.where(rng.random(len(zs)) < 0.5, -1, 1)
+        X, Z = side * rng.uniform(2.5, 3.4, len(zs)), zs + rng.uniform(-0.4, 0.4, len(zs))
+        self.COVER['pedra_c'] = lst_all[:4]
+        self.cover['pedra_c'] = {}
+        put('pedra_c', np.ones(len(X), bool), (0.9, 1.7))
+        # MAIS VEGETAÇÃO nas áreas abertas (o campo ficava seco): bosquetes de árvores e arbustos em manchas
+        # (ruído de baixa frequência decide onde há mata) e campos de flores, longe do caminho e das construções
+        n = 9000
+        cx_ = rng.uniform(x0 + 6, x1 - 6, n)
+        cz_ = rng.uniform(z0 + 6, z1 - 6, n)
+        okm = free_mask(cx_, cz_, 2.6) & (np.abs(cx_) > 9.0)
+        far_t = np.ones(n, bool)
+        for tx, tz in zip(TX, TZ):
+            far_t &= (cx_ - tx) ** 2 + (cz_ - tz) ** 2 > 8.0 ** 2
+        def field(x, z, f, seed):                 # ruído suave (soma de senos) para as manchas de mata e de flores
+            return (np.sin(x * f + seed) * np.cos(z * f * 1.3 - seed * 0.7) + np.sin((x + z) * f * 0.7 + seed * 2.1)) / 2
+        mata = field(cx_, cz_, 0.045, 1.7)
+        Xa, Za = cx_[okm & far_t], cz_[okm & far_t]
+        ma = mata[okm & far_t]
+        # árvores: só onde a "mata" é alta; uma escolha gulosa garante pelo menos 5,5 m entre elas
+        cand = np.flatnonzero(ma > 0.35)
+        rng.shuffle(cand)
+        keep = []
+        for i in cand:
+            if len(keep) >= 220:
+                break
+            if all((Xa[i] - Xa[j]) ** 2 + (Za[i] - Za[j]) ** 2 > 5.5 ** 2 for j in keep[-60:]):
+                keep.append(i)
+        self.COVER['bosque'] = [('mk_commontree_1', 8.5, 1.0), ('mk_commontree_2', 8.0, 1.0), ('mk_commontree_3', 9.5, 1.0),
+                                ('mk_commontree_4', 9.0, 1.0), ('mk_commontree_5', 7.0, 1.0), ('mk_pine_1', 9.0, 0.8),
+                                ('mk_pine_3', 9.5, 0.8), ('bordo_4', 8.0, 1.0)]
+        self.cover['bosque'] = {}
+        X, Z = Xa[keep], Za[keep]
+        put('bosque', np.ones(len(X), bool), (0.85, 1.2))
+        for x, z in zip(X, Z):
+            self.colliders.append((float(x), float(z), 0.6))
+        # arbustos: na borda das manchas de mata
+        sel = np.flatnonzero((ma > 0.05) & (ma < 0.55))[:420]
+        self.COVER['moita'] = [('mk_bush_common_flowers', 1.7, 0.5), ('arbusto_2', 1.5, 0.5), ('arbusto_flor_1', 1.4, 0.5),
+                               ('mk_plant_1_big', 1.3, 0.8), ('mk_fern_1', 1.0, 0.9)]
+        self.cover['moita'] = {}
+        X, Z = Xa[sel], Za[sel]
+        put('moita', np.ones(len(X), bool), (0.8, 1.3))
+        # campos de flores: muitos tufos onde o outro ruído é alto
+        n = 14000
+        fx_ = rng.uniform(x0 + 4, x1 - 4, n)
+        fz_ = rng.uniform(z0 + 4, z1 - 4, n)
+        flor = field(fx_, fz_, 0.07, 4.3)
+        okf = free_mask(fx_, fz_, 0.6) & (flor > 0.45)
+        X, Z = fx_[okf], fz_[okf]
+        self.COVER['campo'] = self.COVER['flor']
+        self.cover['campo'] = {}
+        put('campo', np.ones(len(X), bool), (0.85, 1.25))
 
     def build_shadows(self):
         """SOMBRAS PLANARES: cada objeto é projetado no chão ao longo da luz (Pₛ = P - (P_y/L_y)·L) e o
@@ -2106,7 +2368,16 @@ class Fase9(Phase):
             ('Sir Lineu', 'knight', 'Então que venha a quarta dimensão!'),
             ('Volumar', 'wizard', '...Essa fica para a próxima disciplina.'),
         ]
-        self.say(lines, then=self.show_end)
+        self.say(lines, then=self.roll_credits)
+
+    def roll_credits(self):
+        """Fim da jornada: os créditos finais (scenes/creditos.py), no pergaminho da abertura."""
+        self.end_t = self.t
+        self.game.mark_done(self.index)
+        self.game.mark_done(self.index + 1)
+        self.completed = True
+        from scenes import creditos
+        self.game.goto(lambda g: creditos.Creditos(g))
 
     def show_end(self):
         self.end_t = self.t
@@ -3737,7 +4008,7 @@ class Fase9(Phase):
         r.begin()
         cm = self.cloud_m
         cc = self.full(cm)
-        for pos, size, seed in self.clouds:
+        for pos, size, seed in ([] if self.realista else self.clouds):
             # nuvens 3D (Quaternius): acompanham o jogador (ficam sempre "no céu", muito longe)
             p = pos + np.array([eye[0], 0, eye[2]])
             Mc = cg.T3(*p) @ cg.Ry(seed % 360) @ cg.S3(size, size * 0.8, size)
@@ -3786,11 +4057,15 @@ class Fase9(Phase):
                 v, fs, cs = ch['mesh']                # do chão, picos nítidos no horizonte
                 r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, fogk=-0.42, static=True)
                 continue
+            if ch['veg'] and self.realista:
+                continue
             dist = math.hypot(ch['c'][0] - eye[0], ch['c'][1] - eye[2])
             if dist - ch['r'] > cut or not r.visible(ch['bc'], ch['br']):
                 continue
             v, fs, cs = ch['mesh']
             r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, static=True)
+        if self.realista:
+            self.draw_real_veg(r, eye, cut)
         # construções esmagadas pelo feitiço: escala Y não uniforme (tremem com cada cristal e
         # recuperam a altura quando o último se parte)
         for fp in self.flat:
@@ -3806,7 +4081,7 @@ class Fase9(Phase):
             r.mesh(mm.verts, mm.faces, M, (200, 200, 200), colors=mm.cols, cull=True)
         # grama e flores perto da câmera, com as pontas balançando ao vento
         gr = self.grass_r
-        if self.gpu:
+        if self.gpu and not self.realista:
             r.grass_draw(self.t, gr)
         for g in ([] if self.gpu else self.grass):
             if abs(g['c'][0] - eye[0]) < gr and abs(g['c'][1] - eye[2]) < gr and \
@@ -3913,7 +4188,7 @@ class Fase9(Phase):
 
     def draw_restore(self, r, eye):
         """Altares, obelisco, marca, fogo de Vorax, sombras planares e o que o ritual aberto desenhar."""
-        if self.shadow_mesh is not None:
+        if self.shadow_mesh is not None and not self.realista:
             v, fs = self.shadow_mesh
             r.mesh(v, fs, None, (34, 62, 30), layer=0.42, light=False, cull=False)
         r.mesh(self.obelisk_mesh[0], self.obelisk_mesh[1], cg.T3(*self.obelisk_pos), (196, 190, 176),

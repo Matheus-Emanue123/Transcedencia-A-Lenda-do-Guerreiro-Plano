@@ -1,0 +1,11 @@
+Stylized Nature MegaKit (versão gratuita "Standard", 68 modelos) - Quaternius - https://quaternius.com
+Baixado em https://quaternius.itch.io/stylized-nature-megakit ("pague quanto quiser")
+Licença: Creative Commons Zero (CC0 1.0) - domínio público - https://creativecommons.org/publicdomain/zero/1.0/
+(texto original da licença do pacote em assets/licencas/MegaKit_Quaternius_License.txt)
+
+Usado na Planícia transcendida (Fase IX, depois do Limbo) e no fundo 3D do menu depois do fim:
+árvores comuns, pinheiros e árvores retorcidas, arbustos, grama, flores, trevos, samambaias, plantas,
+cogumelos, pedrinhas e pedras. Originais (glTF + texturas) em assets/models/src/megakit, convertidos por
+python tools/bake_realista.py -> assets/models/realista/mk_*.npz e mk_*.png
+Adaptações: modelos apoiados no chão e com altura 1; texturas reduzidas a no máximo 1024 px; a cor por vértice
+(COLOR_0) é usada como oclusão de ambiente; a grama (textura branca) é pintada de verde no jogo.

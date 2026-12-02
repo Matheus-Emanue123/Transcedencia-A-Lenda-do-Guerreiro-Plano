@@ -1,0 +1,16 @@
+Árvores e arbustos da Planícia transcendida (Fase IX, depois do Limbo) - modelos com folhagem texturizada
+Baixados do Poly Pizza (https://poly.pizza), originais em assets/models/src/realista/*.glb,
+convertidos por:  python tools/bake_realista.py  ->  assets/models/realista/*.npz e *.png
+
+Todos de Quaternius (https://quaternius.com), licença Creative Commons Zero (CC0 1.0) - domínio público
+- Trees              https://poly.pizza/m/etFGNvsiFv   (arvore_1..5)
+- Birch Trees        https://poly.pizza/m/R7qMWzb7nk   (betula_1..5)
+- Maple Trees        https://poly.pizza/m/iGFtQd0PJO   (bordo_1..5)
+- Autumn Tree        https://poly.pizza/m/2lRubrT6Na   (outono_1)
+- Pine Trees         https://poly.pizza/m/oYtDty0fR6   (pinheiros_1; baixado, mas o jogo mantém os pinheiros procedurais)
+- Bushes             https://poly.pizza/m/J2h3HrO356   (arbusto_1..3)
+- Bush with Flowers  https://poly.pizza/m/U1ymDy8tbY   (arbusto_flor_1)
+
+CC0: https://creativecommons.org/publicdomain/zero/1.0/
+Adaptações: cada variante separada do arquivo, apoiada no chão, centrada no tronco e com altura 1; cor dos
+materiais convertida de linear para sRGB; texturas reduzidas a no máximo 512 px.

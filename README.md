@@ -92,6 +92,25 @@ procedural. O Vorax é pintado a pincel a partir da própria ilustração do jog
 marching squares, simplificação de Douglas-Peucker e suavização de Chaikin) e, no achatamento, o modelo 3D da
 Fase IX atravessa o reino. ESPAÇO, ESC ou clique pulam; `python main.py --sem-abertura` vai direto ao menu.
 
+**Créditos finais "Os Cinco Tecelões"**: depois da última conversa com Volumar, os créditos rolam no mesmo
+pergaminho da abertura. Em cada painel um dos deuses antigos nasce em traço de tinta sépia, recebe a aguada e
+depois a cor, e faz o gesto com que criou o mundo: Origo solta centelhas que viram estrelas, Lineia dispara o
+Arco do Horizonte, Croma abre o espectro com o Prisma e pinta o chão, Bézia gira a Adaga Dupla Curva deixando
+curvas de Bézier, e Lúmen acende o sol da Espada Solar e dá volume ao mundo (a sombra dele tem asas de dragão).
+Os deuses e as armas seguem a ideia e os esboços originais de Matheus Emanuel (ficha em `design/deuses_design.html`)
+e são caminhos de Bézier cúbicas animados por matrizes homogêneas (`scenes/creditos.py`). A música dos créditos
+é lida de `assets/music/creditos.ogg` (ou `.mp3`/`.wav`); sem o arquivo, toca a trilha da abertura.
+
+**Planícia transcendida**: quando Lineu volta do Limbo, com as cinco Artes de volta ao mundo, a Fase IX ganha uma camada
+a mais de realidade (só na renderização pela GPU): árvores, arbustos e um tapete de grama, flores e samambaias do
+Stylized Nature MegaKit, com folhagem texturizada recortada por alfa, balançando ao vento no vertex shader e desenhados
+por instanciamento; sombras por **shadow mapping** (mapa de profundidade visto do Sol, com PCF); **reflexão planar** do
+mundo nos lagos; **céu em panorama** equirretangular (a direção de cada pixel vem da inversa de P·V); **chão com
+textura de detalhe** (relevo de uma foto em duas escalas + ruído de valor na cor); **iluminação hemisférica** (luz do céu e do chão + Sol quente); **oclusão de ambiente** em tela (SSAO,
+mais a oclusão por vértice dos modelos) e **pós-processamento** num quadro em ponto flutuante (brilho/bloom com borrão
+gaussiano separável, curva de tons ACES, saturação, correção de cor quente, vinheta e suavização de bordas). Em *Configurações → Renderização* ela
+pode ser Automática (só em placa de vídeo dedicada), Ligada ou Desligada. O fundo do menu depois do fim também usa.
+
 **Áudio**: em *Menu → Configurações → Áudio* há volumes separados (geral, música, efeitos, ambiente) e o botão de
 mudo (F2 em qualquer tela); tudo fica salvo em `save.json`.
 
@@ -298,6 +317,7 @@ engine/
   scenery.py            montagem dos cenários 2D
 scenes/
   abertura.py, menu.py, intro.py, ending.py
+  creditos.py           créditos finais: os cinco deuses criando o mundo no pergaminho
   fase1_raster.py ... fase9_camera.py
   fase9_rituais.py      os cinco rituais dos altares do Limbo
   fase9_limbo.py        o Limbo dos deuses: ilha flutuante, pentagrama, altares, armas, livro e portais
@@ -305,6 +325,16 @@ tools/
   bake_gltf.py          leitor de glTF/GLB + skinning: pré-calcula as animações e simplifica a vegetação
 assets/                 sprites, fontes, modelos (fontes .glb em assets/models/src) e licenças
 ```
+
+## Ideia original e design
+
+- **Matheus Emanuel**: ideia original, a lenda dos cinco deuses e o design dos Deuses e das armas (Cajado da
+  Centelha, Pincel e Prisma, Adaga Dupla Curva, Espada Solar e o livro *A Arte dos Geômetras*), desenhados à mão no tablet
+
+## Música dos créditos finais
+
+- Jeremy Zuckerman, tema de encerramento de *A Lenda de Korra* (© Nickelodeon). Não tem licença livre: é usada
+  sem fins comerciais, só neste trabalho acadêmico, e o arquivo (`assets/music/creditos.*`) não acompanha os demais assets livres
 
 ## Créditos dos assets (todos de licença livre)
 
@@ -340,6 +370,12 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
   - Árvores e arbustos: Quaternius (*Tree*, *Autumn Tree*, *Dead Tree* e *Bush*, via Poly Pizza), recoloridos e
     simplificados por `tools/bake_gltf.py` (as árvores amaldiçoadas usam o *Tree* com a copa roxa). Os pinheiros
     são gerados no jogo; *Pine Tree Autumn* e *Tree Spiral* continuam em `assets/models/src`, mas não são mais usados
+- **Planícia transcendida** (Fase IX, depois do Limbo): Quaternius, *Stylized Nature MegaKit* (versão gratuita, CC0):
+  árvores, pinheiros, árvores retorcidas, arbustos, grama, flores, trevos, samambaias, cogumelos e pedras; e, do Poly Pizza
+  (CC0), *Maple Trees*, *Autumn Tree*, *Bushes* e *Bush with Flowers*. Convertidos por `tools/bake_realista.py` - ver
+  `assets/licencas/Stylized_Nature_MegaKit_CC0.txt` e `assets/licencas/Arvores_Planicia_Transcendida_CC0.txt`
+- **Céu e chão da Planícia transcendida**: Poly Haven (CC0), *Kloofendal 48d Partly Cloudy (Pure Sky)* (panorama do céu),
+  *Leafy Grass* e *Dirt Floor* (só o relevo, como textura de detalhe) - ver `assets/licencas/Ceu_Chao_PolyHaven_CC0.txt`
 - **Músicas** (CC0, OpenGameArt.org). A trilha acompanha a evolução do mundo: chiptune 8-bit, depois medieval acústico, depois orquestra e coral no 3D.
   - RandomMind: *Kings Feast* (menu), *The Bard's Tale* (Fase I), *The Old Tower Inn* (II), *Medieval Exploration* (III), *Market Day* (IV–V), *Rejoicing* (final)
   - cesisco: *Fantasy Choir 1 e 2* (VI e IX)

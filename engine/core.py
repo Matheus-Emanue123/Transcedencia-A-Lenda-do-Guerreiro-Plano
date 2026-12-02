@@ -112,7 +112,8 @@ class Game:
                 print('[Game] erro ao liberar a cena:', e)
 
     def goto_phase(self, idx):
-        from scenes import PHASES, ending
+        from scenes import PHASES, ending, planicia_viva
+        planicia_viva.release(self)        # o fundo 3D do menu sai da GPU antes de uma fase começar
         if idx >= len(PHASES):
             self.goto(lambda g: ending.Ending(g))
         else:

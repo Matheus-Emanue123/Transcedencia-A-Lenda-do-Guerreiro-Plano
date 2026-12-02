@@ -37,6 +37,22 @@ usa buffers reaproveitados por topologia. O que não é usado por ~10 s é liber
 
 Se o ModernGL não estiver instalado ou o contexto OpenGL 3.3 não puder ser criado, o construtor lança
 GLUnavailable e a Fase IX continua com o Renderer3D.
+
+Planícia "transcendida" (depois do Limbo), ligada por fx_shadows / fx_reflect e pelas malhas texturizadas:
+  * SHADOW MAPPING: antes do quadro, a cena é desenhada do ponto de vista do Sol (projeção ortográfica
+    P_L · V_L numa caixa em volta do que a câmera vê) só com profundidade, num mapa de 2048 x 2048. No
+    quadro, cada pixel é levado ao espaço da luz pela mesma matriz e comparado com o mapa: se há algo mais
+    perto do Sol, está na sombra. A comparação é feita em 3 x 3 vizinhos (PCF) para a borda ficar suave, e
+    o ponto é deslocado um pouco ao longo da normal para evitar a "acne" de sombra;
+  * REFLEXÃO PLANAR na água: a cena é desenhada de novo, em meia resolução, com a câmera espelhada no plano
+    dos lagos (V · R_y=h, onde R reflete y -> 2h - y) e com um plano de recorte que descarta o que está
+    abaixo da água. A água lê essa imagem na própria posição de tela, deslocada pela normal das ondas, e a
+    usa no lugar do céu no termo de reflexão de Fresnel;
+  * MALHAS TEXTURIZADAS (árvores e arbustos da Quaternius): posição, normal por vértice e coordenadas de
+    textura; a folhagem é recortada pelo alfa da textura (discard), iluminada dos dois lados com um pouco de
+    luz atravessando as folhas, balança ao vento no vertex shader (deslocamento proporcional ao quadrado da
+    altura: o tronco fica parado) e é desenhada por INSTANCIAMENTO (uma chamada por modelo, com a matriz de
+    cada árvore num buffer de instâncias).
 """
 import math
 import time
@@ -66,6 +82,48 @@ vec3 dimmed(vec3 c) {         // Renderer3D._dimmed
 }
 """
 
+SHADOW_GLSL = """
+uniform sampler2D u_sky;      // panorama equirretangular do céu (Planícia transcendida)
+uniform float u_sky_off;      // giro do panorama: o Sol da foto alinhado com a luz do jogo
+vec2 equirect(vec3 d) {       // direção -> (u, v) no panorama: longitude e colatitude
+    return vec2(fract(atan(d.z, d.x) / 6.2831853 + u_sky_off), acos(clamp(d.y, -1.0, 1.0)) / 3.1415927);
+}
+float g_hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float g_noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 w = f * f * (3.0 - 2.0 * f);
+    return mix(mix(g_hash(i), g_hash(i + vec2(1, 0)), w.x), mix(g_hash(i + vec2(0, 1)), g_hash(i + vec2(1, 1)), w.x), w.y);
+}
+uniform int u_look;           // 1: Planícia transcendida (luz de céu hemisférica + Sol quente, sem limite em 255)
+uniform vec3 u_sun_col;       // cor/intensidade do Sol (multiplica o difuso)
+uniform vec3 u_sky_amb;       // luz ambiente vinda do céu (normais para cima)
+uniform vec3 u_gnd_amb;       // luz rebatida do chão (normais para baixo)
+vec3 hemi(vec3 n, float diff, float sh, float ao) {
+    // ILUMINAÇÃO HEMISFÉRICA: o ambiente é a mistura céu/chão pela inclinação da normal; o Sol entra pelo
+    // termo de Lambert, atenuado pela sombra (shadow map)
+    vec3 amb = mix(u_gnd_amb, u_sky_amb, n.y * 0.5 + 0.5) * ao;
+    return amb + u_sun_col * diff * sh;
+}
+uniform int u_shadow_on;
+uniform mat4 u_shadow_vp;     // P_L · V_L (Sol)
+uniform sampler2DShadow u_shadow_map;
+uniform float u_shadow_texel;
+uniform int u_clip_on;        // reflexão planar: descarta o que está abaixo do plano da água
+uniform float u_clip_y;
+float shadow_at(vec3 wp, vec3 n) {
+    if (u_shadow_on == 0) return 1.0;
+    vec4 q = u_shadow_vp * vec4(wp + n * 0.08, 1.0);
+    vec3 s = q.xyz / q.w * 0.5 + 0.5;
+    if (s.x <= 0.0 || s.x >= 1.0 || s.y <= 0.0 || s.y >= 1.0 || s.z >= 1.0) return 1.0;
+    float sum = 0.0;
+    for (int i = -1; i <= 1; i++)
+        for (int j = -1; j <= 1; j++)
+            sum += texture(u_shadow_map, vec3(s.xy + vec2(i, j) * u_shadow_texel, s.z - 0.0012));
+    float edge = smoothstep(0.0, 0.08, min(min(s.x, 1.0 - s.x), min(s.y, 1.0 - s.y)));
+    return mix(1.0, sum / 9.0, edge);
+}
+"""
+
 MESH_VS = "#version 330\n" + COMMON + """
 uniform mat4 u_model;
 in vec3 in_pos;
@@ -82,7 +140,7 @@ void main() {
 }
 """
 
-MESH_FS = "#version 330\n" + COMMON + """
+MESH_FS = "#version 330\n" + COMMON + SHADOW_GLSL + """
 uniform mat4 u_model;
 uniform sampler2D u_tri_col;  // atlas: cor por triângulo (0..255)
 uniform sampler2D u_tri_geo;  // atlas: 2 texels por triângulo (normal da face, primeiro vértice da face)
@@ -96,15 +154,36 @@ uniform float u_ambient;
 uniform int u_hq;
 uniform vec2 u_spec;          // Ks, n do Phong especular (Ks < 0: desligado)
 uniform int u_dnormal;        // 1: normal da face pelas derivadas da posição (malhas animadas de triângulos)
+uniform int u_ground;         // 1: gramado, 2: caminho de terra (Planícia transcendida: textura de detalhe)
+uniform sampler2D u_detail_g;
+uniform sampler2D u_detail_p;
 in vec3 v_world;
 in float v_depth;
 flat in mat3 v_nmat;
 out vec4 f_color;
 ivec2 at(int i) { return ivec2(i % """ + str(TW) + """, i / """ + str(TW) + """); }
 void main() {
+    if (u_clip_on == 1 && v_world.y < u_clip_y) discard;
     int t = gl_PrimitiveID;
     vec3 base = u_params.w > 0.5 ? texelFetch(u_tri_col, at(u_col_base + t), 0).rgb : u_color.rgb;
     if (u_color.a > 0.5) { f_color = vec4(u_color.rgb / 255.0, 1.0); return; }
+    if (u_ground > 0 && u_look == 1) {
+        // TEXTURA DE DETALHE + RUÍDO: o relevo vem de uma foto (só a luminância, em duas escalas, para a repetição
+        // não aparecer) e a cor é a do jogo, variando entre um verde vivo e um verde-amarelado por ruído de valor -
+        // some com os "quadradões" de cor por face da malha do terreno
+        vec2 w = v_world.xz;
+        if (u_ground == 1) {
+            float grassy = smoothstep(4.0, 22.0, base.g - max(base.r, base.b));     // o fundo dos lagos (areia) fica
+            float d = texture(u_detail_g, w / 3.2).r * 0.6 + texture(u_detail_g, w / 13.0).r * 0.4;
+            float n = g_noise(w * 0.032) * 0.65 + g_noise(w * 0.13) * 0.35;
+            vec3 g = mix(vec3(70.0, 138.0, 52.0), vec3(122.0, 158.0, 64.0), smoothstep(0.32, 0.78, n));
+            g = mix(g, vec3(58.0, 120.0, 50.0), smoothstep(0.62, 0.9, g_noise(w * 0.07 + 9.0)) * 0.5);
+            base = mix(base * (0.75 + 0.5 * d), g * (0.62 + 0.76 * d), grassy);
+        } else {
+            float d = texture(u_detail_p, w / 2.4).r * 0.7 + texture(u_detail_p, w / 9.0).r * 0.3;
+            base = base * (0.66 + 0.68 * d) * vec3(1.04, 0.98, 0.9);
+        }
+    }
     vec3 lit = base;
     if (u_params.x > 0.5) {
         vec3 n, p0;
@@ -122,13 +201,16 @@ void main() {
             if (u_params.y < 0.5 && dot(u_eye - p0, n) < 0.0) n = -n;  // face de dois lados
         }
         float ndl = dot(n, u_light);
-        float kl = (u_hq == 1) ? u_ambient * (0.78 + 0.3 * n.y) + (1.0 - u_ambient) * clamp(ndl, 0.0, 1.0)
-                               : u_ambient + (1.0 - u_ambient) * clamp(ndl, 0.0, 1.0);
+        float sh = ndl > 0.0 ? shadow_at(v_world, n) : 1.0;            // shadow mapping (Planícia transcendida)
+        float kl = (u_hq == 1) ? u_ambient * (0.78 + 0.3 * n.y) + (1.0 - u_ambient) * clamp(ndl, 0.0, 1.0) * sh
+                               : u_ambient + (1.0 - u_ambient) * clamp(ndl, 0.0, 1.0) * sh;
         lit = min(vec3(255.0), base * kl);
+        if (u_look == 1) lit = base * hemi(n, clamp(ndl, 0.0, 1.0), sh, 1.0);
         if (u_spec.x >= 0.0) {                                          // Phong: Ks·max(0, R·V)^n
             vec3 vd = normalize(u_eye - p0);
             vec3 r = 2.0 * ndl * n - u_light;
-            lit = min(vec3(255.0), lit + 255.0 * u_spec.x * pow(max(dot(r, vd), 0.0), u_spec.y));
+            vec3 sp = 255.0 * u_spec.x * sh * pow(max(dot(r, vd), 0.0), u_spec.y) * (u_look == 1 ? u_sun_col : vec3(1.0));
+            lit = u_look == 1 ? lit + sp : min(vec3(255.0), lit + sp);
         }
     }
     if (u_dim > 0.0) lit = dimmed(lit);
@@ -385,6 +467,12 @@ uniform vec3 u_sky_top;       // 0..255
 uniform vec3 u_deep;
 uniform vec3 u_shallow;
 uniform float u_lake_depth;   // profundidade máxima da bacia (m)
+uniform sampler2D u_refl;     // cena espelhada no plano da água (reflexão planar)
+uniform int u_sky_on;
+uniform sampler2D u_skyw;     // panorama do céu (para o reflexo do céu)
+uniform float u_sky_offw;
+uniform int u_refl_on;
+uniform vec2 u_screen;
 in vec3 v_world;
 in float v_u;
 in float v_depth;
@@ -442,6 +530,15 @@ void main() {
     // reflexo do céu na direção refletida: horizonte (cor da névoa) -> topo do céu
     vec3 r = reflect(-vd, n);
     vec3 sky = mix(u_fog_color, u_sky_top, pow(clamp(r.y, 0.0, 1.0), 0.55));
+    if (u_sky_on == 1 && !below) {
+        vec3 rd = normalize(vec3(r.x, max(r.y, 0.02), r.z));
+        sky = texture(u_skyw, vec2(fract(atan(rd.z, rd.x) / 6.2831853 + u_sky_offw), acos(rd.y) / 3.1415927)).rgb * 255.0;
+    }
+    if (u_refl_on == 1 && !below) {                  // o mundo refletido (castelo, árvores) no lugar do céu
+        vec2 suv = gl_FragCoord.xy / u_screen + n.xz * 0.035;
+        vec4 rc = texture(u_refl, clamp(suv, vec2(0.002), vec2(0.998)));
+        sky = mix(sky, rc.rgb * 255.0, rc.a);
+    }
     float fres = clamp((0.02 + 0.98 * pow(1.0 - ndv, 5.0)) * 1.15, 0.0, 0.92);   // Schlick (água: F0 = 0,02)
     if (below) {                                     // por baixo: reflexão interna total fora do cone de Snell
         sky = mix(u_shallow * 1.6, u_deep * 0.6, smoothstep(0.55, 0.75, 1.0 - ndv));
@@ -474,6 +571,265 @@ void main() {
     f_color = vec4(P / a / 255.0, a);
 }
 """
+
+
+TEX_VS = "#version 330\n" + COMMON + """
+uniform float u_time;
+uniform float u_fade;         // > 0: a instância encolhe até sumir perto deste raio (vegetação rasteira)
+uniform vec3 u_eye;
+in vec3 in_pos;
+in vec3 in_nrm;
+in vec2 in_uv;
+in float in_ao;
+out float v_ao;
+in vec4 i_m0;
+in vec4 i_m1;
+in vec4 i_m2;
+in vec4 i_m3;
+in vec2 i_wind;               // força do vento, fase
+out vec3 v_world;
+out vec3 v_nrm;
+out vec2 v_uv;
+out float v_depth;
+void main() {
+    mat4 M = mat4(i_m0, i_m1, i_m2, i_m3);
+    vec3 p = in_pos;
+    if (u_fade > 0.0) p *= 1.0 - smoothstep(u_fade * 0.6, u_fade, distance(i_m3.xz, u_eye.xz));
+    float k = p.y * p.y * i_wind.x;           // altura² (modelo de altura 1): o tronco não balança
+    p.x += k * (0.030 * sin(u_time * 1.3 + i_wind.y) + 0.010 * sin(u_time * 3.3 + i_wind.y * 2.0 + p.y * 9.0));
+    p.z += k * (0.022 * sin(u_time * 1.05 + i_wind.y * 1.7) + 0.008 * sin(u_time * 2.9 + p.x * 11.0));
+    vec4 w = M * vec4(p, 1.0);
+    v_world = w.xyz;
+    v_nrm = mat3(M) * in_nrm;
+    v_uv = in_uv;
+    v_ao = in_ao;
+    v_depth = -(u_view * w).z;
+    gl_Position = u_vp * w;
+}
+"""
+
+TEX_FS = "#version 330\n" + COMMON + SHADOW_GLSL + """
+uniform sampler2D u_tex;
+uniform int u_use_tex;
+uniform vec3 u_base;          // cor do material (0..1)
+uniform int u_alpha;          // folhagem recortada pelo alfa
+uniform vec3 u_eye;
+uniform vec3 u_light;
+uniform float u_ambient;
+in vec3 v_world;
+in vec3 v_nrm;
+in vec2 v_uv;
+in float v_ao;
+in float v_depth;
+out vec4 f_color;
+void main() {
+    if (u_clip_on == 1 && v_world.y < u_clip_y) discard;
+    vec4 c = u_use_tex == 1 ? texture(u_tex, v_uv) : vec4(1.0);
+    if (u_alpha == 1 && c.a < 0.42) discard;
+    vec3 base = c.rgb * u_base * 255.0;
+    vec3 n = normalize(v_nrm);
+    if (dot(u_eye - v_world, n) < 0.0) n = -n;          // folhas: os dois lados
+    float ndl = dot(n, u_light);
+    // folhagem: luz "embrulhada" (parte atravessa as folhas) - sem o lado de trás totalmente escuro
+    float diff = u_alpha == 1 ? clamp(ndl * 0.55 + 0.45, 0.0, 1.0) : clamp(ndl, 0.0, 1.0);
+    float sh = shadow_at(v_world, n);
+    float ao = mix(u_alpha == 1 ? 0.66 : 0.45, 1.0, v_ao);   // COLOR_0 do MegaKit: base do tronco e da grama mais escura
+    float kl = u_ambient * (0.78 + 0.3 * n.y) * ao + (1.0 - u_ambient) * diff * sh;
+    vec3 lit = min(vec3(255.0), base * kl);
+    if (u_look == 1) lit = base * hemi(n, diff, sh, ao) * mix(0.8, 1.0, ao);
+    if (u_dim > 0.0) lit = dimmed(lit);
+    float fog = clamp((v_depth - u_fog.x) / (u_fog.y - u_fog.x), 0.0, u_fog.z);
+    f_color = vec4(mix(lit, u_fog_color, fog) / 255.0, 1.0);
+}
+"""
+
+SHD_VS = """
+#version 330
+uniform mat4 u_lvp;
+uniform mat4 u_model;
+in vec3 in_pos;
+void main() { gl_Position = u_lvp * u_model * vec4(in_pos, 1.0); }
+"""
+
+SHDT_VS = """
+#version 330
+uniform mat4 u_lvp;
+uniform float u_time;
+in vec3 in_pos;
+in vec2 in_uv;
+in vec4 i_m0;
+in vec4 i_m1;
+in vec4 i_m2;
+in vec4 i_m3;
+in vec2 i_wind;
+out vec2 v_uv;
+void main() {
+    mat4 M = mat4(i_m0, i_m1, i_m2, i_m3);
+    vec3 p = in_pos;
+    float k = p.y * p.y * i_wind.x;
+    p.x += k * (0.030 * sin(u_time * 1.3 + i_wind.y) + 0.010 * sin(u_time * 3.3 + i_wind.y * 2.0 + p.y * 9.0));
+    p.z += k * (0.022 * sin(u_time * 1.05 + i_wind.y * 1.7) + 0.008 * sin(u_time * 2.9 + p.x * 11.0));
+    v_uv = in_uv;
+    gl_Position = u_lvp * M * vec4(p, 1.0);
+}
+"""
+
+SHD_FS = """
+#version 330
+void main() { }
+"""
+
+SHDT_FS = """
+#version 330
+uniform sampler2D u_tex;
+uniform int u_alpha;
+in vec2 v_uv;
+void main() { if (u_alpha == 1 && texture(u_tex, v_uv).a < 0.42) discard; }
+"""
+
+SKYBOX_VS = """
+#version 330
+in vec2 in_pos;
+out vec2 v_ndc;
+void main() { v_ndc = in_pos; gl_Position = vec4(in_pos, 0.9999, 1.0); }
+"""
+
+SKYBOX_FS = """
+#version 330
+uniform mat4 u_inv_vp;        // inversa de (flip · P · V): do pixel à direção do raio
+uniform vec3 u_eye;
+uniform sampler2D u_sky;
+uniform float u_sky_off;
+uniform float u_gain;
+uniform vec3 u_fog_color;
+in vec2 v_ndc;
+out vec4 f_color;
+void main() {
+    vec4 p = u_inv_vp * vec4(v_ndc, 1.0, 1.0);
+    vec3 d = normalize(p.xyz / p.w - u_eye);
+    vec2 uv = vec2(fract(atan(d.z, d.x) / 6.2831853 + u_sky_off), acos(clamp(d.y, -1.0, 1.0)) / 3.1415927);
+    vec3 c = textureLod(u_sky, uv, 0.0).rgb * u_gain;
+    // perto do horizonte o céu some na mesma névoa do mundo (as montanhas ao longe não "descolam")
+    c = mix(c, u_fog_color / 255.0, (1.0 - smoothstep(0.0, 0.16, d.y)) * 0.85);
+    f_color = vec4(c, 1.0);
+}
+"""
+
+POST_VS = """
+#version 330
+in vec2 in_pos;
+out vec2 v_uv;
+void main() { v_uv = in_pos * 0.5 + 0.5; gl_Position = vec4(in_pos, 0.0, 1.0); }
+"""
+
+# OCLUSÃO DE AMBIENTE EM TELA (SSAO só com a profundidade): para cada pixel, amostras numa espiral em volta;
+# vizinhos bem mais perto da câmera (mas não longe demais, para não escurecer o fundo atrás de um objeto)
+# contam como algo que bloqueia a luz ambiente
+AO_FS = """
+#version 330
+uniform sampler2D u_depth;
+uniform vec2 u_px;
+uniform float u_near;
+uniform float u_far;
+uniform float u_focal;
+in vec2 v_uv;
+out vec4 f_color;
+float lin(float d) { float z = d * 2.0 - 1.0; return 2.0 * u_near * u_far / (u_far + u_near - z * (u_far - u_near)); }
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+void main() {
+    float d = texture(u_depth, v_uv).r;
+    if (d >= 0.99999) { f_color = vec4(1.0); return; }
+    float z = lin(d);
+    float r = clamp(1.3 * u_focal / z, 2.0, 46.0);
+    float occ = 0.0;
+    // rotação da espiral num padrão 4 x 4 (o borrão da composição apaga o padrão; ruído puro virava chuvisco)
+    ivec2 ip = ivec2(gl_FragCoord.xy) % 4;
+    float rot = float(ip.x * 4 + ip.y) * 0.3927;
+    for (int i = 0; i < 12; i++) {
+        float a = float(i) * 2.39996 + rot;
+        float rr = r * (float(i) + 0.5) / 12.0;
+        vec2 o = vec2(cos(a), sin(a)) * rr * u_px;
+        float dz = z - lin(texture(u_depth, v_uv + o).r);
+        occ += smoothstep(0.06, 0.4, dz) * (1.0 - smoothstep(1.5, 3.5, dz));
+    }
+    float ao = 1.0 - occ / 12.0 * 0.9;
+    ao = mix(ao, 1.0, smoothstep(35.0, 70.0, z));                 // longe (montanhas, nuvens) não há oclusão
+    f_color = vec4(vec3(ao), 1.0);
+}
+"""
+
+BRIGHT_FS = """
+#version 330
+uniform sampler2D u_col;
+uniform float u_threshold;
+in vec2 v_uv;
+out vec4 f_color;
+void main() {
+    vec3 c = texture(u_col, v_uv).rgb;
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    f_color = vec4(c * smoothstep(u_threshold, u_threshold + 0.45, l), 1.0);
+}
+"""
+
+BLUR_FS = """
+#version 330
+uniform sampler2D u_src;
+uniform vec2 u_dir;           // passo de 1 texel na direção do borrão (separável: horizontal, depois vertical)
+in vec2 v_uv;
+out vec4 f_color;
+void main() {
+    vec3 c = texture(u_src, v_uv).rgb * 0.227027;
+    c += (texture(u_src, v_uv + u_dir * 1.384615).rgb + texture(u_src, v_uv - u_dir * 1.384615).rgb) * 0.316216;
+    c += (texture(u_src, v_uv + u_dir * 3.230769).rgb + texture(u_src, v_uv - u_dir * 3.230769).rgb) * 0.070270;
+    f_color = vec4(c, 1.0);
+}
+"""
+
+# composição final: suavização de bordas (FXAA simplificado), oclusão, brilho (bloom), exposição, curva de
+# tons filmica (ACES ajustada), saturação, correção de cor quente e vinheta
+COMPOSITE_FS = """
+#version 330
+uniform sampler2D u_col;
+uniform sampler2D u_ao;
+uniform sampler2D u_bloom;
+uniform vec2 u_px;
+uniform float u_exposure;
+uniform float u_bloom_k;
+uniform float u_ao_k;
+in vec2 v_uv;
+out vec4 f_color;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main() {
+    vec3 c = texture(u_col, v_uv).rgb;
+    vec3 n = texture(u_col, v_uv + vec2(0.0, u_px.y)).rgb, s = texture(u_col, v_uv - vec2(0.0, u_px.y)).rgb;
+    vec3 e = texture(u_col, v_uv + vec2(u_px.x, 0.0)).rgb, w = texture(u_col, v_uv - vec2(u_px.x, 0.0)).rgb;
+    float lc = luma(c), ln = luma(n), ls = luma(s), le = luma(e), lw = luma(w);
+    float lmax = max(lc, max(max(ln, ls), max(le, lw))), lmin = min(lc, min(min(ln, ls), min(le, lw)));
+    float edge = clamp(((lmax - lmin) / max(lmax, 0.06) - 0.25) * 1.6, 0.0, 1.0);
+    c = mix(c, (n + s + e + w + c) * 0.2, edge * 0.6);
+    // oclusão (borrada 4 amostras), brilho e exposição
+    float ao = 0.0;
+    for (int i = -2; i <= 2; i++)
+        for (int j = -2; j <= 2; j++)
+            ao += texture(u_ao, v_uv + u_px * vec2(float(i), float(j)) * 1.6).r;
+    ao /= 25.0;
+    c *= mix(1.0, ao, u_ao_k);
+    c += texture(u_bloom, v_uv).rgb * u_bloom_k;
+    c = aces(c * u_exposure);
+    float l = luma(c);
+    c = mix(vec3(l), c, 1.26);                                     // um pouco mais de saturação
+    c *= vec3(1.035, 1.0, 0.955);                                  // luz quente
+    c += vec3(-0.01, 0.0, 0.025) * (1.0 - smoothstep(0.0, 0.5, l));   // sombras levemente azuladas
+    vec2 q = v_uv - 0.5;
+    c *= 1.0 - 0.22 * pow(clamp(length(q) * 1.35, 0.0, 1.0), 2.4);  // vinheta
+    f_color = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+"""
+
+SHADOW_SIZE = 2048
+SHADOW_R = 55.0               # meia largura da caixa de sombra (m)
+TINST_MAX = 16384             # instâncias por modelo texturizado
 
 
 def _fan(faces):
@@ -631,6 +987,65 @@ class GPURenderer3D(Renderer3D):
         self.p_sky = ctx.program(vertex_shader=SKY_VS, fragment_shader=SKY_FS)
         self.p_water = ctx.program(vertex_shader=WATER_VS, fragment_shader=WATER_FS)
         self.water_meshes = {}        # id(verts) -> buffers da malha de um lago
+        # Planícia transcendida: malhas texturizadas, mapa de sombra do Sol e reflexão planar
+        self.p_tex = ctx.program(vertex_shader=TEX_VS, fragment_shader=TEX_FS)
+        self.p_shd = ctx.program(vertex_shader=SHD_VS, fragment_shader=SHD_FS)
+        self.p_shdt = ctx.program(vertex_shader=SHDT_VS, fragment_shader=SHDT_FS)
+        for prog in (self.p_mesh, self.p_tex):
+            _set(prog, 'u_shadow_map', 3)
+            _set(prog, 'u_shadow_on', 0)
+            _set(prog, 'u_clip_on', 0)
+        _set(self.p_tex, 'u_tex', 0)
+        _set(self.p_shdt, 'u_tex', 0)
+        _set(self.p_water, 'u_refl', 4)
+        _set(self.p_water, 'u_refl_on', 0)
+        self.shadow_tex = ctx.depth_texture((SHADOW_SIZE, SHADOW_SIZE))
+        self.shadow_tex.compare_func = '<='
+        self.shadow_tex.repeat_x = self.shadow_tex.repeat_y = False
+        self.shadow_fbo = ctx.framebuffer(depth_attachment=self.shadow_tex)
+        self.tinst = ctx.buffer(reserve=TINST_MAX * 18 * 4, dynamic=True)
+        self.tmodels = {}             # modelos texturizados (árvores/arbustos): chave -> partes na GPU
+        self.ttex = {}                # nome do arquivo -> textura
+        self.refl_fbo = None
+        self.fx_shadows = False       # ligados pela Fase IX depois do Limbo
+        self.fx_reflect = False
+        self.refl_y = 0.03
+        # luz e pós-processamento da Planícia transcendida
+        self.look = False
+        self.sun_col = (1.12, 1.01, 0.84)
+        self.sky_amb = (0.36, 0.43, 0.57)
+        self.gnd_amb = (0.27, 0.27, 0.19)
+        self.exposure = 1.0
+        self.bloom_k = 0.55
+        self.ao_k = 0.85
+        self.p_ao = ctx.program(vertex_shader=POST_VS, fragment_shader=AO_FS)
+        self.p_bright = ctx.program(vertex_shader=POST_VS, fragment_shader=BRIGHT_FS)
+        self.p_blur = ctx.program(vertex_shader=POST_VS, fragment_shader=BLUR_FS)
+        self.p_comp = ctx.program(vertex_shader=POST_VS, fragment_shader=COMPOSITE_FS)
+        tri2 = ctx.buffer(np.array([-1, -1, 3, -1, -1, 3], dtype='f4').tobytes())
+        self.vao_post = {k: ctx.vertex_array(pp, [(tri2, '2f', 'in_pos')])
+                         for k, pp in (('ao', self.p_ao), ('bright', self.p_bright), ('blur', self.p_blur),
+                                       ('comp', self.p_comp))}
+        _set(self.p_comp, 'u_col', 0)
+        _set(self.p_comp, 'u_ao', 1)
+        _set(self.p_comp, 'u_bloom', 2)
+        self.post = None              # texturas e framebuffers do pós-processamento (por tamanho de tela)
+        for prog in (self.p_mesh, self.p_tex):
+            _set(prog, 'u_look', 0)
+        # céu em panorama e texturas de detalhe do chão
+        self.p_skybox = ctx.program(vertex_shader=SKYBOX_VS, fragment_shader=SKYBOX_FS)
+        self.vao_skybox = ctx.vertex_array(self.p_skybox, [(tri2, '2f', 'in_pos')])
+        _set(self.p_skybox, 'u_sky', 6)
+        _set(self.p_mesh, 'u_detail_g', 5)
+        _set(self.p_mesh, 'u_detail_p', 7)
+        _set(self.p_mesh, 'u_ground', 0)
+        _set(self.p_water, 'u_skyw', 6)
+        _set(self.p_water, 'u_sky_on', 0)
+        self.sky_tex = None
+        self.sky_off = 0.0
+        self.sky_gain = 1.0
+        self.detail = None            # (gramado, caminho)
+        self.ground_kind = {}         # id(vértices) -> 1 gramado / 2 caminho
         _set(self.p_mesh, 'u_tri_col', 0)
         _set(self.p_mesh, 'u_tri_geo', 1)
         _set(self.p_grass, 'u_tri_col', 0)
@@ -771,8 +1186,9 @@ class GPURenderer3D(Renderer3D):
         self._write_cols(e, e['tp'], colors, color)
 
     def _free_entry(self, e):
-        for k in ('vao', 'vbo'):
-            e[k].release()
+        for k in ('vao_sh', 'vao', 'vbo'):
+            if k in e:
+                e[k].release()
         self.col_atlas.release(e['col'], e['nt'])
         self.geo_atlas.release(e['geo'], 2 * e['nt'])
 
@@ -889,6 +1305,7 @@ class GPURenderer3D(Renderer3D):
         self.outlines = []
         self.draw_grass = None
         self.waters = []
+        self.tcmds = {}
         self._pool_slot = {}
         self.frame += 1
 
@@ -912,7 +1329,7 @@ class GPURenderer3D(Renderer3D):
             data = np.column_stack([np.asarray(verts, dtype='f4'), np.asarray(u, dtype='f4')]).astype('f4')
             vbo = self.ctx.buffer(data.tobytes())
             ibo = self.ctx.buffer(np.asarray(tris, dtype='u4').tobytes())
-            e = {'verts': verts, 'vbo': vbo, 'ibo': ibo,
+            e = {'verts': verts, 'vbo': vbo, 'ibo': ibo, 'y': float(np.mean(np.asarray(verts)[:, 1])),
                  'vao': self.ctx.vertex_array(self.p_water, [(vbo, '3f 1f', 'in_pos', 'in_u')], ibo)}
             self.water_meshes[id(verts)] = e
         self.waters.append((layer, e, float(t), tuple(float(c) for c in sky_top),
@@ -949,6 +1366,303 @@ class GPURenderer3D(Renderer3D):
         self.cmds.append((layer, 'mesh', (e, M, params, tuple(color) + (0.0,), cull, 1 if e.get('dnormal') else 0)))
         if outline is not None:
             self.outlines.append((e, M, tuple(outline) + (1.0,)))
+
+    # ------------------------------------------------- malhas texturizadas (instanciadas)
+    def tex_model(self, key, parts, radius=0.5, casts=True, fade=0.0):
+        """Sobe um modelo texturizado para a GPU (uma vez). parts: [{'pos','nrm','uv','idx','tex'(Surface ou
+        None),'texname','col','alpha'}]. O modelo tem altura 1, com a base em y = 0."""
+        m = self.tmodels.get(key)
+        if m is not None:
+            return m
+        import pygame
+        ctx = self.ctx
+        out = []
+        for p in parts:
+            ao = np.asarray(p.get('ao', np.ones(len(p['pos']))), dtype='f4').reshape(-1, 1)
+            data = np.hstack([p['pos'], p['nrm'], p['uv'], ao]).astype('f4')
+            vbo = ctx.buffer(data.tobytes())
+            ibo = ctx.buffer(np.asarray(p['idx'], dtype='u4').tobytes())
+            inst = (self.tinst, '4f 4f 4f 4f 2f/i', 'i_m0', 'i_m1', 'i_m2', 'i_m3', 'i_wind')
+            vao = ctx.vertex_array(self.p_tex, [(vbo, '3f 3f 2f 1f', 'in_pos', 'in_nrm', 'in_uv', 'in_ao'), inst], ibo)
+            vao_s = ctx.vertex_array(self.p_shdt, [(vbo, '3f 3x4 2f 1x4', 'in_pos', 'in_uv'), inst], ibo)
+            tex = None
+            if p.get('tex') is not None:
+                name = p.get('texname') or str(id(p['tex']))
+                tex = self.ttex.get(name)
+                if tex is None:
+                    surf = p['tex']
+                    tex = ctx.texture(surf.get_size(), 4, pygame.image.tostring(surf, 'RGBA'))
+                    tex.build_mipmaps()
+                    tex.filter = (self.mgl.LINEAR_MIPMAP_LINEAR, self.mgl.LINEAR)
+                    tex.anisotropy = 4.0
+                    self.ttex[name] = tex
+            out.append({'vao': vao, 'vao_s': vao_s, 'vbo': vbo, 'ibo': ibo, 'tex': tex,
+                        'col': tuple(float(c) for c in p['col']), 'alpha': 1 if p.get('alpha') else 0,
+                        'n': len(p['idx'])})
+        m = {'parts': out, 'radius': float(radius), 'casts': bool(casts), 'fade': float(fade)}
+        self.tmodels[key] = m
+        return m
+
+    def tmesh(self, key, M, wind=1.0, phase=0.0):
+        """Uma instância do modelo texturizado `key` com a matriz de modelo M (descartada fora da visão)."""
+        m = self.tmodels.get(key)
+        if m is None:
+            return False
+        M = np.asarray(M, dtype=float)
+        s = float(np.linalg.norm(M[:3, 0]))
+        c = M[:3, :3] @ np.array([0.0, 0.5, 0.0]) + M[:3, 3]
+        if not self.visible(c, s * max(0.55, m['radius']) * 1.15):
+            return False
+        lst = self.tcmds.setdefault(key, [])
+        if len(lst) < TINST_MAX:
+            lst.append(np.concatenate([M.T.ravel(), (wind, phase)]))
+            self.stats['drawn'] += sum(p['n'] for p in m['parts'])
+        return True
+
+    def tmesh_many(self, key, inst):
+        """Várias instâncias de uma vez: inst é um array (N x 18) já pronto (16 da matriz por colunas + vento,
+        fase). Usado pela vegetação rasteira, montada por blocos (o descarte é feito por bloco, fora daqui)."""
+        if key not in self.tmodels or not len(inst):
+            return
+        self.tcmds.setdefault(key, []).append(np.asarray(inst, dtype='f4'))
+
+    def _draw_tex(self, prog, shadow=False):
+        """Desenha as instâncias de todos os modelos texturizados com o programa dado."""
+        mgl = self.mgl
+        for key, lst in self.tcmds.items():
+            m = self.tmodels.get(key)
+            if m is None or not lst or (shadow and not m['casts']):
+                continue
+            arr = np.vstack([np.atleast_2d(np.asarray(x, dtype='f4')) for x in lst])[:TINST_MAX]
+            self.tinst.write(arr.tobytes())
+            n = len(arr)
+            if not shadow:
+                _set(prog, 'u_fade', m['fade'])
+            for p in m['parts']:
+                if p['tex'] is not None:
+                    p['tex'].use(0)
+                _set(prog, 'u_alpha', p['alpha'])
+                if not shadow:
+                    _set(prog, 'u_use_tex', 1 if p['tex'] is not None else 0)
+                    _set(prog, 'u_base', p['col'])
+                (p['vao_s'] if shadow else p['vao']).render(mgl.TRIANGLES, instances=n)
+
+    def _shadow_matrix(self):
+        """P_L · V_L: o Sol olha (ortográfico) para uma caixa no chão um pouco à frente da câmera. O centro
+        anda em passos de texel do mapa, para a borda das sombras não 'tremer' quando a câmera se move."""
+        L = np.asarray(self.light, dtype=float)
+        L = L / max(1e-9, np.linalg.norm(L))
+        fwd = -np.asarray(self.V[2, :3], dtype=float)
+        fwd = np.array([fwd[0], 0.0, fwd[2]])
+        nf = np.linalg.norm(fwd)
+        fwd = fwd / nf if nf > 1e-6 else np.array([0.0, 0.0, 1.0])
+        focus = np.asarray(self.eye, dtype=float) + fwd * SHADOW_R * 0.55
+        focus[1] = 0.0
+        up = (0.0, 1.0, 0.0) if abs(L[1]) < 0.95 else (0.0, 0.0, 1.0)
+        from . import cg
+        Vl = cg.look_at(focus + L * 160.0, focus, up)
+        texel = 2 * SHADOW_R / SHADOW_SIZE
+        s_ax, u_ax = Vl[0, :3], Vl[1, :3]
+        focus = focus - s_ax * ((s_ax @ focus) % texel) - u_ax * ((u_ax @ focus) % texel)
+        Vl = cg.look_at(focus + L * 160.0, focus, up)
+        Pl = cg.ortho(-SHADOW_R, SHADOW_R, -SHADOW_R, SHADOW_R, 1.0, 340.0)
+        return Pl @ Vl
+
+    def _pass_shadow(self, LVP):
+        ctx, mgl = self.ctx, self.mgl
+        self.shadow_fbo.use()
+        ctx.viewport = (0, 0, SHADOW_SIZE, SHADOW_SIZE)
+        self.shadow_fbo.clear(depth=1.0)
+        ctx.enable(mgl.DEPTH_TEST)
+        ctx.disable(mgl.CULL_FACE | mgl.BLEND)
+        ctx.depth_func = '<='
+        ctx.polygon_offset = (1.6, 3.0)
+        lvp = LVP.astype('f4').T.tobytes()
+        ps = self.p_shd
+        _set(ps, 'u_lvp', lvp)
+        for layer, kind, data in self.cmds:
+            if kind != 'mesh' or layer < 0.9:
+                continue
+            e, M, params = data[0], data[1], data[2]
+            if params[0] < 0.5:
+                continue
+            v = e.get('vao_sh')
+            if v is None:
+                v = e['vao_sh'] = ctx.vertex_array(ps, [(e['vbo'], '3f', 'in_pos')], e['tp']['ibo'])
+            ps['u_model'].write(M.astype('f4').T.tobytes())
+            v.render(mgl.TRIANGLES)
+        if self.tcmds:
+            pt = self.p_shdt
+            _set(pt, 'u_lvp', lvp)
+            _set(pt, 'u_time', float(self.time))
+            self._draw_tex(pt, shadow=True)
+        ctx.polygon_offset = (0.0, 0.0)
+
+    def _tex_from_surface(self, surf, mip=True):
+        import pygame
+        t = self.ctx.texture(surf.get_size(), 4, pygame.image.tostring(surf, 'RGBA'))
+        if mip:
+            t.build_mipmaps()
+            t.filter = (self.mgl.LINEAR_MIPMAP_LINEAR, self.mgl.LINEAR)
+            t.anisotropy = 8.0
+        else:
+            t.filter = (self.mgl.LINEAR, self.mgl.LINEAR)
+        return t
+
+    def set_skybox(self, surf, sun_u):
+        """Panorama equirretangular do céu. O giro faz o Sol da foto ficar na mesma direção (azimute) da luz."""
+        if self.sky_tex is None:
+            self.sky_tex = self._tex_from_surface(surf, mip=False)
+        L = np.asarray(self.light, dtype=float)
+        az = math.atan2(L[2], L[0]) / (2 * math.pi)
+        self.sky_off = float((sun_u - az) % 1.0)
+
+    def set_ground_detail(self, grass, path):
+        if self.detail is None:
+            self.detail = (self._tex_from_surface(grass), self._tex_from_surface(path))
+
+    def mark_ground(self, verts, kind):
+        self.ground_kind[id(verts)] = (verts, int(kind))
+
+    def _ground_of(self, e):
+        v = e.get('verts')
+        g = self.ground_kind.get(id(v)) if v is not None else None
+        return g[1] if g is not None and g[0] is v else 0
+
+    def _post_targets(self, w, h):
+        """Quadro em ponto flutuante (16 bits) com profundidade em textura, oclusão em meia resolução e dois
+        buffers de brilho em um quarto da resolução."""
+        if self.post is not None and self.post['size'] == (w, h):
+            return self.post
+        ctx, mgl = self.ctx, self.mgl
+        if self.post is not None:
+            for k, v in self.post.items():
+                if k != 'size':
+                    v.release()
+        col = ctx.texture((w, h), 4, dtype='f2')
+        col.filter = (mgl.LINEAR, mgl.LINEAR)
+        dep = ctx.depth_texture((w, h))
+        dep.compare_func = ''
+        dep.filter = (mgl.NEAREST, mgl.NEAREST)
+        w2, h2, w4, h4 = max(2, w // 2), max(2, h // 2), max(2, w // 4), max(2, h // 4)
+        ao = ctx.texture((w2, h2), 4)
+        ao.filter = (mgl.LINEAR, mgl.LINEAR)
+        b1, b2 = ctx.texture((w4, h4), 4, dtype='f2'), ctx.texture((w4, h4), 4, dtype='f2')
+        for t in (b1, b2):
+            t.filter = (mgl.LINEAR, mgl.LINEAR)
+            t.repeat_x = t.repeat_y = False
+        self.post = {'size': (w, h), 'col': col, 'dep': dep, 'fbo': ctx.framebuffer([col], dep),
+                     'ao': ao, 'fbo_ao': ctx.framebuffer([ao]), 'b1': b1, 'b2': b2,
+                     'fbo_b1': ctx.framebuffer([b1]), 'fbo_b2': ctx.framebuffer([b2])}
+        return self.post
+
+    def _pass_post(self, w, h):
+        ctx, mgl = self.ctx, self.mgl
+        P = self.post
+        ctx.disable(mgl.DEPTH_TEST | mgl.BLEND | mgl.CULL_FACE)
+        # 1. oclusão de ambiente (meia resolução)
+        P['fbo_ao'].use()
+        ctx.viewport = (0, 0, max(2, w // 2), max(2, h // 2))
+        P['dep'].use(0)
+        pa = self.p_ao
+        _set(pa, 'u_depth', 0)
+        _set(pa, 'u_px', (1.0 / w, 1.0 / h))
+        _set(pa, 'u_near', float(self.near))
+        _set(pa, 'u_far', float(self.far))
+        _set(pa, 'u_focal', (h / 2) / math.tan(math.radians(self.fov) / 2))
+        self.vao_post['ao'].render(mgl.TRIANGLES)
+        # 2. brilho: partes claras (1/4 da resolução) borradas na horizontal e na vertical, duas vezes
+        w4, h4 = max(2, w // 4), max(2, h // 4)
+        ctx.viewport = (0, 0, w4, h4)
+        P['fbo_b1'].use()
+        P['col'].use(0)
+        _set(self.p_bright, 'u_col', 0)
+        _set(self.p_bright, 'u_threshold', 0.92)
+        self.vao_post['bright'].render(mgl.TRIANGLES)
+        pb = self.p_blur
+        _set(pb, 'u_src', 0)
+        for _ in range(2):
+            P['fbo_b2'].use()
+            P['b1'].use(0)
+            _set(pb, 'u_dir', (1.0 / w4, 0.0))
+            self.vao_post['blur'].render(mgl.TRIANGLES)
+            P['fbo_b1'].use()
+            P['b2'].use(0)
+            _set(pb, 'u_dir', (0.0, 1.0 / h4))
+            self.vao_post['blur'].render(mgl.TRIANGLES)
+        # 3. composição no quadro que vai para a tela
+        self.fbo.use()
+        ctx.viewport = (0, 0, w, h)
+        P['col'].use(0)
+        P['ao'].use(1)
+        P['b1'].use(2)
+        pc = self.p_comp
+        _set(pc, 'u_px', (1.0 / w, 1.0 / h))
+        _set(pc, 'u_exposure', float(self.exposure))
+        _set(pc, 'u_bloom_k', float(self.bloom_k))
+        _set(pc, 'u_ao_k', float(self.ao_k))
+        self.vao_post['comp'].render(mgl.TRIANGLES)
+
+    def _pass_reflect(self, w, h):
+        """Cena espelhada no plano dos lagos (y = refl_y), em meia resolução, recortada abaixo da água."""
+        ctx, mgl = self.ctx, self.mgl
+        w2, h2 = max(2, w // 2), max(2, h // 2)
+        if self.refl_fbo is None or self.refl_fbo.size != (w2, h2):
+            if self.refl_fbo is not None:
+                for a in list(self.refl_fbo.color_attachments) + [self.refl_fbo.depth_attachment]:
+                    a.release()
+                self.refl_fbo.release()
+            self.refl_col = ctx.texture((w2, h2), 4)
+            self.refl_col.filter = (mgl.LINEAR, mgl.LINEAR)
+            self.refl_fbo = ctx.framebuffer(color_attachments=[self.refl_col],
+                                            depth_attachment=ctx.depth_renderbuffer((w2, h2)))
+        y = float(self.refl_y)
+        Rm = np.array([[1, 0, 0, 0], [0, -1, 0, 2 * y], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=float)
+        V = self.V @ Rm
+        eye = np.asarray(self.eye, dtype=float).copy()
+        eye[1] = 2 * y - eye[1]
+        self.refl_fbo.use()
+        ctx.viewport = (0, 0, w2, h2)
+        self.refl_fbo.clear(0.0, 0.0, 0.0, 0.0, depth=1.0)
+        ctx.enable(mgl.DEPTH_TEST)
+        ctx.disable(mgl.CULL_FACE | mgl.BLEND)
+        ctx.front_face = 'ccw'                    # o espelho inverte o sentido das faces
+        pm = self.p_mesh
+        self._globals(pm, V)
+        self._look_uniforms(pm)
+        _set(pm, 'u_eye', tuple(float(x) for x in eye))
+        _set(pm, 'u_clip_on', 1)
+        _set(pm, 'u_clip_y', y)
+        self.col_atlas.tex.use(0)
+        self.geo_atlas.tex.use(1)
+        for layer, kind, data in self.cmds:
+            if kind != 'mesh' or layer < 0.6 and layer >= 0:
+                continue
+            e, M, params, color, cull, dn = data
+            ctx.polygon_offset = (0.0, 0.0)
+            _set(pm, 'u_ground', self._ground_of(e) if self.look else 0)
+            pm['u_model'].write(M.astype('f4').T.tobytes())
+            pm['u_params'].value = params
+            pm['u_color'].value = color
+            pm['u_col_base'].value = e['col']
+            pm['u_geo_base'].value = e['geo']
+            pm['u_dnormal'].value = dn
+            e['vao'].render(mgl.TRIANGLES)
+        _set(pm, 'u_clip_on', 0)
+        _set(pm, 'u_ground', 0)
+        if self.tcmds:
+            ptx = self.p_tex
+            self._globals(ptx, V)
+            self._look_uniforms(ptx)
+            _set(ptx, 'u_light', tuple(float(x) for x in self.light))
+            _set(ptx, 'u_ambient', float(self.ambient))
+            _set(ptx, 'u_eye', tuple(float(x) for x in eye))
+            _set(ptx, 'u_clip_on', 1)
+            _set(ptx, 'u_clip_y', y)
+            self._draw_tex(ptx)
+            _set(ptx, 'u_clip_on', 0)
+            self.col_atlas.tex.use(0)
+        ctx.front_face = 'cw'
 
     def decal(self, origin, u_axis, v_axis, tex, layer=0.5, light=0.95, glow=False, depth_bias=0.0):
         o = np.asarray(origin, dtype=float)
@@ -1008,10 +1722,21 @@ class GPURenderer3D(Renderer3D):
         self.lines.append((A, B, color, width))
 
     # ------------------------------------------------------------------ quadro
-    def _globals(self, prog):
+    def _look_uniforms(self, prog):
+        _set(prog, 'u_look', 1 if self.look else 0)
+        if self.look and self.detail is not None:
+            self.detail[0].use(5)
+            self.detail[1].use(7)
+        if self.look:
+            _set(prog, 'u_sun_col', tuple(float(c) for c in self.sun_col))
+            _set(prog, 'u_sky_amb', tuple(float(c) for c in self.sky_amb))
+            _set(prog, 'u_gnd_amb', tuple(float(c) for c in self.gnd_amb))
+
+    def _globals(self, prog, V=None):
+        V = self.V if V is None else V
         flip = np.diag([1.0, -1.0, 1.0, 1.0])
-        _set(prog, 'u_vp', (flip @ self.P @ self.V).astype('f4').T.tobytes())
-        _set(prog, 'u_view', np.asarray(self.V, dtype='f4').T.tobytes())
+        _set(prog, 'u_vp', (flip @ self.P @ V).astype('f4').T.tobytes())
+        _set(prog, 'u_view', np.asarray(V, dtype='f4').T.tobytes())
         _set(prog, 'u_fog_color', tuple(float(c) for c in self.fog_color))
         _set(prog, 'u_fog', (float(self.fog_start), float(self.fog_end), float(self.fog_max)))
         _set(prog, 'u_dim', float(self.dim))
@@ -1023,7 +1748,19 @@ class GPURenderer3D(Renderer3D):
         ctx, mgl = self.ctx, self.mgl
         self.timing = {}
         t0 = time.perf_counter()
-        target = self.fbo_ms or self.fbo
+        w, h = self.rect.size
+        shadow_on = bool(self.fx_shadows and (self.cmds or self.tcmds))
+        if shadow_on:
+            LVP = self._shadow_matrix()
+            self._pass_shadow(LVP)
+        refl_on = bool(self.fx_reflect and any(abs(e['y'] - self.refl_y) < 0.2 for _, e, *_ in self.waters))
+        if refl_on:
+            self._pass_reflect(w, h)
+        look = bool(self.look)
+        if look:                                  # quadro em ponto flutuante, pós-processado no fim
+            target = self._post_targets(w, h)['fbo']
+        else:
+            target = self.fbo_ms or self.fbo
         target.use()
         w, h = self.rect.size
         ctx.viewport = (0, 0, w, h)
@@ -1032,7 +1769,17 @@ class GPURenderer3D(Renderer3D):
         ctx.disable(mgl.DEPTH_TEST | mgl.CULL_FACE | mgl.BLEND)
         target.depth_mask = True
         # 1. céu e nuvens de fundo (camada < 0): sem profundidade
-        if self.sky is not None:
+        if look and self.sky_tex is not None:
+            ps = self.p_skybox
+            flip = np.diag([1.0, -1.0, 1.0, 1.0])
+            _set(ps, 'u_inv_vp', np.linalg.inv(flip @ self.P @ self.V).astype('f4').T.tobytes())
+            _set(ps, 'u_eye', tuple(float(x) for x in self.eye))
+            _set(ps, 'u_sky_off', float(self.sky_off))
+            _set(ps, 'u_gain', float(self.sky_gain))
+            _set(ps, 'u_fog_color', tuple(float(c) for c in self.fog_color))
+            self.sky_tex.use(6)
+            self.vao_skybox.render(mgl.TRIANGLES)
+        elif self.sky is not None:
             top, bot, horizon, vy, vh, sun = self.sky
             sp = self.p_sky
             sp['u_top'].value = tuple(float(c) for c in top)
@@ -1056,11 +1803,21 @@ class GPURenderer3D(Renderer3D):
         _set(pm, 'u_ambient', float(self.ambient))
         _set(pm, 'u_hq', 1 if self.hq else 0)
         _set(pm, 'u_spec', (float(self.spec[0]), float(self.spec[1])) if self.spec is not None else (-1.0, 1.0))
+        for prog in (pm, self.p_tex):
+            self._look_uniforms(prog)
+            _set(prog, 'u_shadow_on', 1 if shadow_on else 0)
+            if shadow_on:
+                _set(prog, 'u_shadow_vp', LVP.astype('f4').T.tobytes())
+                _set(prog, 'u_shadow_texel', 1.0 / SHADOW_SIZE)
+        if shadow_on:
+            self.shadow_tex.use(3)
         pd = self.p_decal
         self._globals(pd)
         _set(pd, 'u_glow', 0)
         self.cmds.sort(key=lambda c: c[0])
         cull_on = None
+        ground_on = 0
+        _set(pm, 'u_ground', 0)
         self.col_atlas.tex.use(0)
         self.geo_atlas.tex.use(1)
         for layer, kind, data in self.cmds:
@@ -1077,6 +1834,10 @@ class GPURenderer3D(Renderer3D):
                 pm['u_col_base'].value = e['col']
                 pm['u_geo_base'].value = e['geo']
                 pm['u_dnormal'].value = dn
+                gk = self._ground_of(e) if look else 0
+                if gk != ground_on:
+                    _set(pm, 'u_ground', gk)
+                    ground_on = gk
                 e['vao'].render(mgl.TRIANGLES)
             else:
                 o, U, Vv, tex, light = data
@@ -1088,8 +1849,18 @@ class GPURenderer3D(Renderer3D):
                 self.texture(tex).use(0)
                 self.vao_decal.render(mgl.TRIANGLE_STRIP)
                 self.col_atlas.tex.use(0)
+        _set(pm, 'u_ground', 0)
         ctx.disable(mgl.CULL_FACE)
         ctx.polygon_offset = (0.0, 0.0)              # a grama é camada 1 no software: sem deslocamento
+        if self.tcmds:                               # árvores e arbustos texturizados (instanciados)
+            ptx = self.p_tex
+            self._globals(ptx)
+            _set(ptx, 'u_eye', tuple(float(x) for x in self.eye))
+            _set(ptx, 'u_light', tuple(float(x) for x in self.light))
+            _set(ptx, 'u_ambient', float(self.ambient))
+            _set(ptx, 'u_time', float(self.time))
+            self._draw_tex(ptx)
+            self.col_atlas.tex.use(0)
         if self.draw_grass is not None and self.grass is not None:
             pg = self.p_grass
             self._globals(pg)
@@ -1110,9 +1881,18 @@ class GPURenderer3D(Renderer3D):
             target.depth_mask = False
             ctx.enable(mgl.BLEND)
             ctx.blend_func = mgl.SRC_ALPHA, mgl.ONE_MINUS_SRC_ALPHA
+            _set(pw, 'u_screen', (float(w), float(h)))
+            sky_on = look and self.sky_tex is not None
+            _set(pw, 'u_sky_on', 1 if sky_on else 0)
+            if sky_on:
+                self.sky_tex.use(6)
+                _set(pw, 'u_sky_offw', float(self.sky_off))
+            if refl_on:
+                self.refl_col.use(4)
             for layer, e, t, sky, deep, shallow, depth in self.waters:
                 off = max(0.0, 1.0 - layer) * 4.0
                 ctx.polygon_offset = (off, off)
+                _set(pw, 'u_refl_on', 1 if refl_on and abs(e['y'] - self.refl_y) < 0.2 else 0)
                 _set(pw, 'u_time', t)
                 _set(pw, 'u_sky_top', sky)
                 _set(pw, 'u_deep', deep)
@@ -1186,7 +1966,9 @@ class GPURenderer3D(Renderer3D):
         self._draw_sprites(self.sprites_fg, depth=True)
         target.depth_mask = True
         ctx.disable(mgl.BLEND | mgl.DEPTH_TEST)
-        if self.fbo_ms is not None:
+        if look:
+            self._pass_post(w, h)
+        elif self.fbo_ms is not None:
             ctx.copy_framebuffer(self.fbo, self.fbo_ms)
         t1 = time.perf_counter()
         self.timing['gpu_cmds'] = (t1 - t0) * 1000
