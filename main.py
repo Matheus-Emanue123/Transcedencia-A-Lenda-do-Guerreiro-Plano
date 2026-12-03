@@ -9,6 +9,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# a logo flutuando sobre a área de trabalho (engine/splash.py) aparece já, enquanto o resto do jogo é importado;
+# só na abertura normal (não ao pular para uma fase, no modo demonstração ou sem a abertura)
+INICIO_NORMAL = not ('--demo' in sys.argv or '--sem-abertura' in sys.argv or any(a.isdigit() for a in sys.argv[1:]))
+if __name__ == '__main__' and INICIO_NORMAL:
+    from engine import splash
+    LOGO = splash.iniciar()
+else:
+    LOGO = None
+
 from engine.core import Game          # noqa: E402
 from engine.core import com_carregamento      # noqa: E402
 from engine.carregamento import CenaCarregamento   # noqa: E402
@@ -27,6 +36,8 @@ def preparar_inicio(game):
 
 
 def main():
+    if LOGO is not None:
+        LOGO.esperar()                    # a janela do jogo só abre depois que a logo some
     game = Game()
     if '--demo' in sys.argv:
         from engine.autoplay import Driver
@@ -47,12 +58,10 @@ def main():
     elif '--sem-abertura' in sys.argv:
         game.run(lambda g: menu.Menu(g))
     else:
-        # 1) a logo do jogo no centro da tela (scenes/logo.py); 2) a tela de carregamento "O Reino de Planícia"
-        # (engine/carregamento.py); 3) "A Lenda" (pergaminho em sépia) - ESPAÇO/ESC/clique pula para o menu
+        # depois da logo: a tela de carregamento "O Reino de Planícia" (engine/carregamento.py) e "A Lenda"
+        # (pergaminho em sépia) - ESPAÇO/ESC/clique pula para o menu
         from scenes import abertura
-        from scenes.logo import Logo
-        carga = lambda g: CenaCarregamento(g, 'abertura', lambda g: abertura.Abertura(g), preparar=preparar_inicio)
-        game.run(lambda g: Logo(g, carga))
+        game.run(lambda g: CenaCarregamento(g, 'abertura', lambda g: abertura.Abertura(g), preparar=preparar_inicio))
 
 
 if __name__ == '__main__':

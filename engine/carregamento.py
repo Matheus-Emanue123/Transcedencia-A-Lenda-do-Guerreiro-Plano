@@ -17,6 +17,7 @@ import time
 
 import pygame
 
+from . import audio
 from .assets import ASSETS
 from .core import Scene, W, H
 
@@ -262,13 +263,17 @@ class CenaCarregamento(Scene):
         self.tela = TelaCarregamento(nome, self._carregar, self._seguir, auto=game.driver is not None)
 
     def _carregar(self):
-        if self.preparar is not None:
-            self.preparar(self.game)
-        marco(0.15)
-        self.pronta = self.factory(self.game)
-        # a fase já tocou a música e o gongo ao ser montada: ficam em pausa até ela aparecer
-        pygame.mixer.music.pause()
-        pygame.mixer.pause()
+        # a cena seguinte pede a música, o ambiente e o gongo ao ser montada: o áudio SEGURA esses pedidos
+        # (nada toca durante o carregamento) e só os solta quando ela aparece
+        audio.get().segurar()
+        try:
+            if self.preparar is not None:
+                self.preparar(self.game)
+            marco(0.15)
+            self.pronta = self.factory(self.game)
+        except BaseException:
+            audio.get().soltar(tocar=False)        # erro na montagem: o áudio não fica preso
+            raise
         # a cena montada pode ter capturado o mouse: na tela de carregamento ele fica livre
         pygame.event.set_grab(False)
         pygame.mouse.set_visible(True)
@@ -278,8 +283,7 @@ class CenaCarregamento(Scene):
         self.pronta = None
 
         def entrar(g):
-            pygame.mixer.music.unpause()
-            pygame.mixer.unpause()
+            audio.get().soltar()
             return cena
         self.game.goto(entrar)
 
@@ -295,9 +299,8 @@ class CenaCarregamento(Scene):
         self.tela.draw(surf)
 
     def close(self):
-        pygame.mixer.music.unpause()
-        pygame.mixer.unpause()
         if self.pronta is not None:        # saiu antes de seguir (ex.: fechou o jogo): libera a cena montada
+            audio.get().soltar(tocar=False)
             try:
                 self.pronta.close()
             except Exception:

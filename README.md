@@ -87,8 +87,9 @@ python main.py
 Opcional, para a **renderização acelerada da Fase IX** (ver abaixo): `pip install -r requirements-gpu.txt`.
 
 O jogo abre em **tela cheia** (a imagem de 1280x720 é ampliada para o monitor): **F11** ou **Alt+Enter** alternam
-para janela, e `python main.py --janela` já abre em janela. Ao iniciar aparece a logo (o elmo do Cavaleiro Plano,
-`scenes/logo.py`) e depois a tela de carregamento.
+para janela, e `python main.py --janela` já abre em janela. Ao iniciar, antes da janela do jogo, a logo (o elmo do
+Cavaleiro Plano) surge sozinha flutuando sobre a área de trabalho, sem janela nem fundo, e some
+(`engine/splash.py`: janela em camadas do Windows com alfa por pixel); depois vem a tela de carregamento.
 
 Para ir direto a uma fase (útil na apresentação): `python main.py 7`.
 

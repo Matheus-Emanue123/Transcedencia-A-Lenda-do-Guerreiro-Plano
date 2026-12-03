@@ -189,8 +189,43 @@ class Audio:
         if self.loop_name:
             self.loop_ch.set_volume(self.sfx_vol() * VOL.get(self.loop_name, 1.0) * getattr(self, 'loop_k', 1.0))
 
+    # --------------------------------------------------------------- segurar
+    def segurar(self):
+        """Tela de carregamento: a cena seguinte é montada por trás e, ao ser montada, já pede a música, o
+        ambiente e alguns efeitos (o gongo de entrada). Enquanto segura, nada disso toca: os pedidos ficam
+        guardados e soltar() os toca quando a cena aparece. A música que vinha tocando sai em fade."""
+        self.preso = True
+        self.pend_musica = None
+        self.pend_amb = None
+        self.pend_sfx = []
+        if self.ok:
+            pygame.mixer.music.fadeout(600)
+            for ch in self.amb_ch:
+                ch.fadeout(600)
+        self.current = None
+        self.amb_names = []
+
+    def soltar(self, tocar=True):
+        """Fim do carregamento: toca o que a cena pediu enquanto estava segurado (tocar=False descarta)."""
+        if not getattr(self, 'preso', False):
+            return
+        self.preso = False
+        musica, amb, sfx = self.pend_musica, self.pend_amb, self.pend_sfx
+        self.pend_musica, self.pend_amb, self.pend_sfx = None, None, []
+        if not tocar:
+            return
+        if musica:
+            self.music(musica)
+        if amb is not None:
+            self.ambience(amb)
+        for name, vol in sfx[-4:]:
+            self.play(name, vol)
+
     # ------------------------------------------------------------------ música
     def music(self, name):
+        if getattr(self, 'preso', False):
+            self.pend_musica = name
+            return
         if not self.ok or name == self.current:
             return
         self.current = name
@@ -214,6 +249,9 @@ class Audio:
 
     # ----------------------------------------------------------------- efeitos
     def play(self, name, vol=1.0):
+        if getattr(self, 'preso', False):
+            self.pend_sfx.append((name, vol))
+            return None
         if not self.ok or self.muted or self.sfx_vol() <= 0:
             return None
         grp = self.groups.get(name)
@@ -254,6 +292,9 @@ class Audio:
     def ambience(self, names):
         """Define até 2 camadas de som ambiente em loop (com fade)."""
         names = list(names or [])[:2]
+        if getattr(self, 'preso', False):
+            self.pend_amb = names
+            return
         if not self.ok or names == self.amb_names:
             return
         self.amb_names = names
@@ -267,7 +308,7 @@ class Audio:
 
     def loop(self, name, on, vol=1.0):
         """Som contínuo enquanto 'on' for verdadeiro (ex.: zumbido ao girar o cristal)."""
-        if not self.ok:
+        if not self.ok or getattr(self, 'preso', False):
             return
         if on and not self.muted and name in self.groups:
             if self.loop_name != name:
@@ -283,7 +324,7 @@ class Audio:
         """Som de uma fonte no mundo 3D, em loop (chafarizes, braseiros): vol (0..1) já vem atenuado pela
         distância e pan (-1 esquerda .. 1 direita) pela direção da fonte em relação à câmera. O panorama é
         feito com volumes diferentes por canal (L, R). Segue o volume de 'Ambiente' das Configurações."""
-        if not self.ok or name not in self.groups:
+        if not self.ok or name not in self.groups or getattr(self, 'preso', False):
             return
         v = self.amb_vol() * max(0.0, min(1.0, vol))
         ch = self.pos_ch.get(name)
