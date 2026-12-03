@@ -1,5 +1,6 @@
 """Núcleo do jogo: game loop com delta time, gerenciador de cenas e base das fases."""
 import json
+import sys
 import os
 import pygame
 
@@ -35,7 +36,19 @@ class Game:
     def __init__(self):
         pygame.init()
         pygame.display.set_caption('Transcendência - A Lenda do Cavaleiro Plano')
-        self.screen = pygame.display.set_mode((W, H))
+        try:
+            pygame.display.set_icon(pygame.image.load(os.path.join(ROOT, 'assets', 'sprites', 'logo.png')))
+        except Exception:
+            pass
+        self.progress = self._load()
+        # configurações persistentes (gravadas junto do progresso em save.json)
+        self.settings = self.progress.setdefault('settings', {})
+        # tela cheia por padrão (F11 alterna; "python main.py --janela" abre em janela). SCALED: o jogo continua
+        # desenhando em 1280x720 e o SDL amplia para o monitor, com o mouse convertido de volta sozinho
+        if '--janela' in sys.argv:
+            self.settings['tela_cheia'] = False
+        self.settings.setdefault('tela_cheia', True)
+        self.screen = self._abrir_tela(self.settings['tela_cheia'])
         self.clock = pygame.time.Clock()
         self.assets = Assets()
         self.audio = audio.get()
@@ -44,9 +57,6 @@ class Game:
         self._fade = 0.0
         self._fade_dir = 0
         self.running = True
-        self.progress = self._load()
-        # configurações persistentes (gravadas junto do progresso em save.json)
-        self.settings = self.progress.setdefault('settings', {})
         self.settings.setdefault('gfx', 'bonito')        # 'bonito' ou 'simples'
         for k, v in (('vol_master', 100), ('vol_music', 100), ('vol_sfx', 100), ('vol_amb', 100)):
             self.settings.setdefault(k, v)                 # volumes em % (0..100)
@@ -54,6 +64,22 @@ class Game:
         self.apply_audio()
         self.show_fps = False
         self.driver = None          # piloto automático (modo demonstração)
+
+    def _abrir_tela(self, cheia):
+        if cheia:
+            try:
+                return pygame.display.set_mode((W, H), pygame.FULLSCREEN | pygame.SCALED)
+            except pygame.error:
+                pass
+        return pygame.display.set_mode((W, H))
+
+    def alternar_tela_cheia(self):
+        self.settings['tela_cheia'] = not self.settings.get('tela_cheia', True)
+        try:
+            pygame.display.toggle_fullscreen()
+        except pygame.error:
+            self.screen = self._abrir_tela(self.settings['tela_cheia'])
+        self.save()
 
     # ------------------------------------------------------------- progresso
     def _load(self):
@@ -117,7 +143,7 @@ class Game:
         if idx >= len(PHASES):
             self.goto(lambda g: ending.Ending(g))
         else:
-            self.goto(lambda g: PHASES[idx](g))
+            self.goto(lambda g: com_carregamento(g, PHASES[idx]))
 
     def goto_menu(self):
         from scenes import menu
@@ -133,6 +159,9 @@ class Game:
                     self.running = False
                 elif e.type == pygame.KEYDOWN and e.key == pygame.K_F3:
                     self.show_fps = not self.show_fps
+                elif e.type == pygame.KEYDOWN and (e.key == pygame.K_F11 or
+                                                   (e.key == pygame.K_RETURN and e.mod & pygame.KMOD_ALT)):
+                    self.alternar_tela_cheia()
                 elif e.type == pygame.KEYDOWN and e.key == pygame.K_F2:
                     self.settings['muted'] = self.audio.toggle_mute()
                     self.save()
@@ -169,6 +198,16 @@ class Game:
                 text(self.screen, f'{self.clock.get_fps():.0f} FPS', (W - 10, H - 26), 16, C['green'], kind='mono', right=True)
             pygame.display.flip()
         pygame.quit()
+
+
+def com_carregamento(game, cls):
+    """Monta a fase; se ela tem uma tela de carregamento (atributo tela_carregamento, ex.: a Fase IX, que é pesada
+    e marca a passagem do 2D para o 3D), monta por trás dela (engine/carregamento.py)."""
+    nome = getattr(cls, 'tela_carregamento', None)
+    if not nome:
+        return cls(game)
+    from .carregamento import CenaCarregamento
+    return CenaCarregamento(game, nome, cls)
 
 
 class PauseMenu:

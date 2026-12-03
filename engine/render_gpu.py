@@ -1292,6 +1292,16 @@ class GPURenderer3D(Renderer3D):
         self.grass = {'vao': ctx.vertex_array(self.p_grass, [(vbo, '3f 4f', 'in_pos', 'in_cell')], ibo),
                       'vbo': vbo, 'ibo': ibo, 'tex': tex, 'n': len(I)}
 
+    def grass_release(self):
+        """Libera a grama do shader (a Planícia transcendida usa a vegetação rasteira texturizada)."""
+        g, self.grass = self.grass, None
+        if g is not None:
+            for k in ('vao', 'vbo', 'ibo', 'tex'):
+                try:
+                    g[k].release()
+                except Exception:
+                    pass
+
     # ------------------------------------------------------------- primitivas
     def begin(self):
         super().begin()

@@ -1,0 +1,20 @@
+Estátuas dos cinco deuses (Origo, Lineia, Croma, Bézia e Lúmen), íntegras e em ruínas
+Modeladas por script Python no Blender (tools/estatuas_blender/, cena final: tools/estatuas_blender/cena_final.py)
+-> design/blender/estatuas_deuses.blend e renders em design/blender/estatuas/
+No jogo: assets/models/estatua_<deus>_<integra|ruina>.npz (tools/bake_estatuas_blender.py), no Limbo da Fase IX
+
+Recursos de terceiros usados, todos em domínio público:
+
+- Blender Studio, "Human Base Meshes" (bundle v1.4.1) - https://studio.blender.org/projects/human-base-meshes/
+  Licença: Creative Commons Zero (CC0 1.0) - https://creativecommons.org/publicdomain/zero/1.0/
+  Corpos masculino e feminino de base (com os olhos), reesqueletados, posados e vestidos por script.
+  Original em assets/models/src/estatuas/baixados/human-base-meshes-bundle-v1.4.1
+
+- Poly Haven (https://polyhaven.com) - Licença: Creative Commons Zero (CC0 1.0)
+  - "Marble 01" - https://polyhaven.com/a/marble_01 (cor e rugosidade do mármore)
+  - "Marble Cliff 01" - https://polyhaven.com/a/marble_cliff_01 (veios do mármore)
+  - "Studio Small 09" - https://polyhaven.com/a/studio_small_09 (HDRI de estúdio: reflexos e luz ambiente)
+  Originais em assets/models/src/estatuas/baixados/polyhaven
+
+As armas que os deuses seguram vêm de design/blender/armas_dos_deuses.blend (modeladas a partir dos desenhos
+de Matheus Emanuel). Roupas, capuzes, joias, auréolas, fraturas e entulho são gerados pelo próprio script.

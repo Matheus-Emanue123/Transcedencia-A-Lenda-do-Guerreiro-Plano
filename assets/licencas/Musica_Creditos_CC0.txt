@@ -1,0 +1,9 @@
+Trilha dos créditos finais - assets/music/creditos.ogg
+
+"Ending Scene" (versão orquestral, ending_scene_orchestral.wav) - nene (OpenGameArt)
+Fonte: https://opengameart.org/content/ending-scene
+Licença: CC0 1.0 (domínio público) - https://creativecommons.org/publicdomain/zero/1.0/
+
+Alterações (tools/bake_musica_creditos.py): a 5ª frase (77,21 a 96,41 s) toca duas vezes para a música
+durar o mesmo que os créditos; silêncio final aparado; volume ajustado ao das outras trilhas; convertida
+para OGG Vorbis.

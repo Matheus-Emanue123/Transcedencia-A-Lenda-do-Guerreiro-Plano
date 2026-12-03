@@ -10,6 +10,7 @@ Ambientes: até 2 camadas em loop por cena (pássaros, rio, vento, fogo...).
 Alguns bipes 8-bit (pixels da Fase I, fanfarra final) são sintetizados com
 numpy: onda quadrada/triangular/ruído + envelope exponencial.
 """
+import math
 import os
 import random
 import re
@@ -31,13 +32,17 @@ AMB_VOL = 0.55
 VOL = {
     'ui_hover': 0.35, 'ui_type': 0.30, 'ui_scroll': 0.45, 'page': 0.55, 'pixel': 0.6, 'pixel2': 0.6,
     'step_grass': 0.45, 'step_stone': 0.40, 'gong': 0.55, 'wings': 0.9, 'hum_rotate': 0.5,
+    # montagem das estátuas do Limbo: precisam aparecer por cima da música
+    'estatua_moer': 1.4, 'estatua_encaixe': 1.5, 'estatua_erguer': 1.5, 'estatua_ressoa': 1.3, 'pedra_assenta': 1.5,
+    'estatua_encaixe_longe': 1.5, 'pedra_assenta_longe': 1.6,
 }
 # intervalo mínimo entre repetições do mesmo som (evita "metralhadora" de cliques)
 THROTTLE = {'ui_scroll': 0.045, 'ui_type': 0.035, 'ui_hover': 0.05, 'pixel': 0.02, 'pixel2': 0.04,
             'ui_error': 0.15, 'step_grass': 0.12, 'step_stone': 0.12,
             # batalha contra Vorax: magias e impactos que podem disparar em rajada
             'sp_star': 0.09, 'sp_missile': 0.06, 'sp_hit': 0.05, 'vx_fire_hit': 0.07, 'vx_meteor': 0.05,
-            'vx_stomp': 0.1, 'vx_grunt': 0.25, 'vx_growl': 0.3, 'sp_shield': 0.15}
+            'vx_stomp': 0.1, 'vx_grunt': 0.25, 'vx_growl': 0.3, 'sp_shield': 0.15,
+            'estatua_encaixe': 0.06, 'pedra_assenta': 0.07, 'estatua_encaixe_longe': 0.06, 'pedra_assenta_longe': 0.07}   # pedaços das estátuas do Limbo chegando em rajada
 
 
 # --------------------------------------------------------------------------
@@ -226,6 +231,15 @@ class Audio:
         base = re.sub(r'_\d+$', '', name)
         snd.set_volume(max(0.0, min(1.0, self.sfx_vol() * VOL.get(base, 1.0) * vol)))
         return snd.play()
+
+    def play_pan(self, name, vol=1.0, pan=0.0):
+        """Toca com panorama estéreo (pan -1 = esquerda .. 1 = direita), lei de potência constante com o centro
+        no volume cheio: o som sai do lado de onde a coisa está."""
+        ch = self.play(name, vol)
+        if ch is not None:
+            a = (max(-1.0, min(1.0, pan)) + 1.0) * math.pi / 4
+            ch.set_volume(min(1.0, math.cos(a) * math.sqrt(2)), min(1.0, math.sin(a) * math.sqrt(2)))
+        return ch
 
     def ok_jingle(self):
         self.play('jingle_ok8' if self.style == '8bit' else 'jingle_ok')

@@ -91,10 +91,40 @@ class Assets:
         s.fill(color + (255,))
         return s
 
-    def tile(self, pack, idx, scale=1):
-        key = (pack, idx, scale)
+    # tiles reestilizados no traço do Vorax (tools/reestilizar_sprites.py): cada pacote em 1x, 2x e 3x.
+    # Em escala >= 2 o jogo usa a versão cuja ampliação deixa o pixel mais perto dos 3 px de tela do
+    # Vorax (escala 3 -> 1x ampliado 3; escala 4 -> 2x ampliado 2; escala 6 -> 2x ampliado 3...).
+    # Escala 1 (texturas do mundo 3D da Fase IX) e a silhueta da Fase I usam o original da Kenney.
+    ESTILO_VORAX = True
+
+    def _styled_sheet(self, pack, f):
+        key = ('estilo', pack, f)
+        if key not in self._cache:
+            try:
+                self._cache[key] = pygame.image.load(
+                    os.path.join(ASSETS, 'sprites', 'estilo', '%s_x%d.png' % (pack, f))).convert_alpha()
+            except Exception:
+                self._cache[key] = None
+        return self._cache[key]
+
+    @staticmethod
+    def _style_factor(scale):
+        return min((1, 2, 3), key=lambda f: (scale % f != 0, abs(scale / f - 3), -f))
+
+    def tile(self, pack, idx, scale=1, orig=False):
+        key = (pack, idx, scale, orig)
         if key in self._cache:
             return self._cache[key]
+        if self.ESTILO_VORAX and not orig and scale >= 2:
+            f = self._style_factor(scale)
+            sheet = self._styled_sheet(pack, f)
+            if sheet is not None:
+                n = 16 * f
+                cols = sheet.get_width() // n
+                surf = sheet.subsurface(((idx % cols) * n, (idx // cols) * n, n, n))
+                surf = pygame.transform.scale(surf, (16 * scale, 16 * scale))
+                self._cache[key] = surf
+                return surf
         sheet = self.sheets.get(pack)
         if sheet is None:
             surf = self._placeholder((16, 16), (200, 0, 200))
@@ -106,12 +136,12 @@ class Assets:
         self._cache[key] = surf
         return surf
 
-    def sprite(self, name, scale=3, flip=False):
-        key = ('spr', name, scale, flip)
+    def sprite(self, name, scale=3, flip=False, orig=False):
+        key = ('spr', name, scale, flip, orig)
         if key in self._cache:
             return self._cache[key]
         pack, idx = SPRITES[name]
-        s = self.tile(pack, idx, scale)
+        s = self.tile(pack, idx, scale, orig)
         if flip:
             s = pygame.transform.flip(s, True, False)
         self._cache[key] = s
@@ -123,7 +153,7 @@ class Assets:
         key = ('mono', name, scale, color)
         if key in self._cache:
             return self._cache[key]
-        src = self.sprite(name, scale)
+        src = self.sprite(name, scale, orig=True)        # o mundo primitivo parte do original
         out = pygame.Surface(src.get_size(), pygame.SRCALPHA)
         w, h = src.get_size()
         # luminância quantizada em 4 tons do fósforo (como um monitor CRT monocromático)

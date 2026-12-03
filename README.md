@@ -73,6 +73,12 @@ na Praça do Castelo e o "FIM" aparece sobre o próprio mundo 3D.
 
 ## Como executar
 
+**Executável (Windows)**: baixe `Transcendencia-v1.0-Windows.zip` na página de Releases do repositório, extraia e
+abra `Transcendencia.exe` (o ícone é a logo do jogo). Não precisa instalar Python. Se algo der errado, o erro fica
+em `erro.log`, ao lado do executável.
+
+A partir do código:
+
 ```bash
 pip install pygame numpy
 python main.py
@@ -80,7 +86,15 @@ python main.py
 
 Opcional, para a **renderização acelerada da Fase IX** (ver abaixo): `pip install -r requirements-gpu.txt`.
 
+O jogo abre em **tela cheia** (a imagem de 1280x720 é ampliada para o monitor): **F11** ou **Alt+Enter** alternam
+para janela, e `python main.py --janela` já abre em janela. Ao iniciar aparece a logo (o elmo do Cavaleiro Plano,
+`scenes/logo.py`) e depois a tela de carregamento.
+
 Para ir direto a uma fase (útil na apresentação): `python main.py 7`.
+
+Para gerar o executável: `pip install "pyinstaller>=6" moderngl PyOpenGL` e `python -m PyInstaller
+transcendencia.spec --noconfirm` (sai em `dist/Transcendencia/`). A logo sem fundo é gerada por
+`tools/recortar_logo.py` a partir de `assets/sprites/src/logo.jpeg`.
 
 **Abertura "A Lenda"**: ao iniciar, um pergaminho em sépia conta o que aconteceu antes do jogo: os cinco deuses
 antigos e suas Artes (Origo/Ponto, Lineia/Reta, Croma/Cor, Bézia/Curva e Lúmen/Luz), a revolta de Lúmen, o castigo
@@ -323,6 +337,7 @@ scenes/
   fase9_limbo.py        o Limbo dos deuses: ilha flutuante, pentagrama, altares, armas, livro e portais
 tools/
   bake_gltf.py          leitor de glTF/GLB + skinning: pré-calcula as animações e simplifica a vegetação
+  bake_armas_blender.py armas dos deuses modeladas no Blender -> modelos do jogo
 assets/                 sprites, fontes, modelos (fontes .glb em assets/models/src) e licenças
 ```
 
@@ -333,20 +348,25 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
 
 ## Música dos créditos finais
 
-- Jeremy Zuckerman, tema de encerramento de *A Lenda de Korra* (© Nickelodeon). Não tem licença livre: é usada
-  sem fins comerciais, só neste trabalho acadêmico, e o arquivo (`assets/music/creditos.*`) não acompanha os demais assets livres
+- nene, *Ending Scene* (versão orquestral), OpenGameArt.org, licença CC0
+  (https://opengameart.org/content/ending-scene): alongada para a duração dos créditos repetindo uma frase
+  inteira (`tools/bake_musica_creditos.py`; detalhes em `assets/licencas/Musica_Creditos_CC0.txt`)
 
 ## Créditos dos assets (todos de licença livre)
 
 - **Kenney** (www.kenney.nl), *Tiny Dungeon*, *Tiny Town* e *Pixel Platformer*, licença CC0: cavaleiro, mago,
-  vilarejo, castelo e masmorra
+  vilarejo, castelo e masmorra. No jogo eles aparecem reestilizados no traço do Vorax 2D (contorno quase preto,
+  luz vinda de cima, sombras puxadas para o roxo, textura salpicada) por `tools/reestilizar_sprites.py`, que
+  gera `assets/sprites/estilo/` em 1x, 2x e 3x (Scale2x/Scale3x); a silhueta da Fase I e as texturas 2D da
+  Fase IX usam o original. O Vorax parado bate a asa por `tools/gerar_vorax_asas.py`
 - **Cethiel**, *Dragon - Fully Animated* (OpenGameArt.org), licença CC0: referência das proporções do Vorax 2D,
   redesenhado em pixel art (cores do Vorax 3D) por `tools/gerar_vorax_pixel.py` - voando no menu
 - **Vorax 3D**: MattBas, *Simple 3D Dragon Model* (OpenGameArt.org), licença **CC-BY-SA 4.0**: modelo glTF com
   esqueleto, voo e poses em terra (parado, andando, correndo). Recolorido em vermelho-sangue e com as animações de
   ataque, sopro, garras, rugido, cauda, dano e morte criadas por `tools/bake_gltf.py` (adaptação distribuída sob a mesma licença; ver `assets/licencas/MattBas_CC-BY-SA.txt`)
 - **Demais modelos 3D** (CC0), lidos de OBJ/MTL e simplificados por `engine/model.py`:
-  - Armas dos deuses e livro (Poly Pizza; `tools/bake_gltf.py armas`): Quaternius, *Staff*, *Dagger* e *Open Book* (CC0); iPoly3D, *Crystal* (CC0, o prisma); Zsky, *Enchanted Bow* (**CC-BY**); jeremy, *Paint brush* (**CC-BY**); Chris Lee, *Sword Gold* (**CC-BY**) - ver `assets/licencas/Armas_Limbo.txt`
+  - Armas dos deuses: modeladas no Blender a partir dos desenhos de Matheus Emanuel (cena `design/blender/armas_dos_deuses.blend`, convertidas por `tools/bake_armas_blender.py`); livro do Limbo (Poly Pizza; `tools/bake_gltf.py armas`): Quaternius, *Open Book* (CC0) - ver `assets/licencas/Armas_Limbo.txt`
+  - Estátuas dos cinco deuses no Limbo, em ruínas até o ritual de cada deus e íntegras depois (cena `design/blender/estatuas_deuses.blend`, gerada por `tools/estatuas_blender/cena_final.py`; levadas ao jogo por `tools/bake_estatuas_blender.py`, com a cor dos materiais assada por face): corpos de Blender Studio, *Human Base Meshes* (CC0); mármore e HDRI de estúdio de Poly Haven, *Marble 01*, *Marble Cliff 01* e *Studio Small 09* (CC0) - ver `assets/licencas/Estatuas_Deuses_CC0.txt`
   - Volumar: Quaternius, *RPG Characters* (Wizard), com o manto tingido de roxo; na Fase IX, a versão animada
     (*Animated Wizard*, Poly Pizza, licença **CC-BY**: parado, andando, correndo, magias, dano e morte), convertida
     por `tools/bake_gltf.py` para `assets/models/volumar_anim.npz`; chapéu: Poly by Google,

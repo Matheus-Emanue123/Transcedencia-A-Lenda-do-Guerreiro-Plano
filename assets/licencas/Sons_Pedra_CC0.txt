@@ -1,0 +1,21 @@
+Sons da montagem das estátuas e do templo no Limbo
+(assets/sfx/estatua_moer, estatua_encaixe_*, estatua_erguer, pedra_assenta_*)
+Preparados por tools/bake_sons_estatuas.py a partir das gravações em assets/sfx_fontes/pedra
+(recortadas no ataque, tom trocado por reamostragem, sobrepostas, com reverberação).
+
+Licença de todas: Creative Commons Zero (CC0 1.0) - domínio público
+https://creativecommons.org/publicdomain/zero/1.0/
+
+- "75 breaking, falling and hit sounds" (sfx_breaking_and_falling.zip) - rubberduck (OpenGameArt)
+  https://opengameart.org/comment/84931
+  https://opengameart.org/sites/default/files/sfx_breaking_and_falling.zip
+  Usados: bfh1_rock_falling_01/02/04-08, bfh1_rock_hit_01, bfh1_rock_breaking_01, bfh1_hit_02/05/06/11
+- "Scrapes" - AntumDeluge (OpenGameArt)
+  https://opengameart.org/content/scrapes
+  Usados: scrape-1, scrape-2, scrape-5, scrape-8
+- "Moving Boulder" (boulder_drop, move_boulder) - themightyglider (OpenGameArt)
+  https://opengameart.org/content/moving-boulder
+- "Impact" - Iwan 'qubodup' Gabovitch (OpenGameArt)
+  https://opengameart.org/content/impact
+  Usado: qubodupImpactStone
+  O autor pede (sem obrigar) o crédito: "Impact by Iwan 'qubodup' Gabovitch".

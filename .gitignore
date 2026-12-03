@@ -16,3 +16,7 @@ assets/models/src/realista/
 assets/textures/src_polyhaven/
 # fichas de design e imagens de comparação (fora do jogo)
 design/
+
+# executável (python -m PyInstaller transcendencia.spec)
+build/
+dist/

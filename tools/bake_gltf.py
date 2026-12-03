@@ -619,23 +619,15 @@ def pack_faces(d, pre, faces, cols):
     d[pre + 'c'] = np.array(cols, dtype=np.uint8)
 
 
-# Armas dos deuses antigos e o livro (Limbo). Poly Pizza: Quaternius (CC0), iPoly3D (CC0), Chris Lee (CC-BY),
-# Zsky (CC-BY) e jeremy (CC-BY). (origem em assets/models/src/limbo, destino, faces hi, faces lo, rotação[, altura])
-ROT_Z90 = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]          # x -> y
-ROT_X90 = [[1, 0, 0], [0, 0, -1], [0, 1, 0]]          # -z -> y (ponta para cima)
+# O livro do Limbo (Poly Pizza: Quaternius, CC0). (origem em assets/models/src/limbo, destino, faces hi, faces lo,
+# rotação[, altura]). As cinco armas dos deuses agora são modeladas no Blender: tools/bake_armas_blender.py.
 ARMAS = [
-    ('staff_q', 'arma_origo', 220, 90, None),          # Cajado da Centelha (Quaternius, "Staff")
-    ('bow_ench', 'arma_lineia', 400, 140, None),       # Arco do Horizonte (Zsky, "Enchanted Bow")
-    ('brush_jeremy', 'arma_croma', 208, 80, ROT_Z90),  # Pincel (jeremy, "Paint brush")
-    ('crystal_a', 'arma_prisma', 106, 60, None),       # Prisma (iPoly3D, "Crystal")
-    ('dagger_q1', 'arma_bezia', 500, 160, None),       # Adaga Dupla Curva (Quaternius, "Dagger")
-    ('sword_gold', 'arma_lumen', 296, 120, ROT_X90),   # Espada Solar (Chris Lee, "Sword Gold")
     ('book_q2', 'livro_geometras', 472, 160, None, 0.18),   # A Arte dos Geômetras (Quaternius, "Open Book")
 ]
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 2 and sys.argv[1] == 'armas':          # só as armas do Limbo
+    if len(sys.argv) == 2 and sys.argv[1] == 'armas':          # o livro do Limbo
         for src, dst, hi, lo, rot, *h in ARMAS:
             bake_static(os.path.join(ROOT, 'assets/models/src/limbo', src + '.glb'),
                         os.path.join(ROOT, 'assets/models', dst + '.npz'), hi, lo, rot=rot, thin=(),

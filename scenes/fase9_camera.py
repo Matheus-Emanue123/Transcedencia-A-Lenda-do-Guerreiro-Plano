@@ -19,6 +19,7 @@ tools/bake_gltf.py), vegetação procedural (grama e flores com balanço de
 vento por deformação de vértices) e escala não uniforme animada (os reinos
 achatados recuperando a altura).
 """
+import json
 import math
 import os
 import random
@@ -31,6 +32,7 @@ from engine.assets import text, text_block, ASSETS
 from engine.ui import C, panel
 from engine.render3d import Renderer3D
 from engine import cg, audio, scenery
+from engine.carregamento import marco, TelaCarregamento
 from engine import model as MDL
 from engine import particles as PX
 from scenes import fase9_rituais as RT
@@ -254,6 +256,7 @@ def surf_to_rgba(s):
 
 class Fase9(Phase):
     index = 8
+    tela_carregamento = 'transicao'          # do 2D para o 3D: engine/carregamento.py
     music = 'fase9'
     ambience = ['amb_field']
     title = 'Fase IX - Transcendência'
@@ -313,10 +316,15 @@ class Fase9(Phase):
         self.mouse_lock = True        # mouse capturado: mover o mouse gira a câmera (estilo FPS)
         self._grabbed = False
         self._skip_motion = 0
+        self.carga = None                      # tela de carregamento aberta (portais do Limbo)
+        marco(0.2)
         self.build_world()
+        marco(0.6)
         self.crystals = [np.array([x, 2.2, z]) for x, z in ALTARS]
         self.build_fx()
+        marco(0.68)
         self.warm_up()
+        marco(0.78)
         self.arena = CASTLE.copy()                  # centro da batalha: o altar do último cristal absorvido
         self.pulse = 0.0                            # tremor dos reinos quando um cristal é absorvido
         self.got = [False, False, False]
@@ -339,7 +347,9 @@ class Fase9(Phase):
         self.volumar_dead = False
         self.wz = {'anim': 'Idle', 'at': 0.0, 'speed': 1.0, 'base': 'Idle', 'yaw': 0.0,
                    'cast_t': 2.5, 'heal_cd': 6.0, 'orb': 0.0}
+        self.limbo_sky = None                       # (textura, giro) do céu de nebulosa do Limbo (GPU)
         self.limbo = None                           # o Limbo dos deuses antigos (fase9_limbo.py)
+        self.limbo_fala = None                      # fala depois de um ritual, guardada até a cutscene acabar
         self.portal = None                          # portal para o Limbo, no mundo
         self.croma_n = 0                            # pigmentos devolvidos no Ritual da Cor (0..3)
         self.path_k = 1.0                           # visibilidade do caminho (some no caos, volta com Lineia)
@@ -368,6 +378,7 @@ class Fase9(Phase):
         # aldeões 3D (surgem quando os reinos se erguem) e o passeio livre depois da restauração
         self.villagers = []
         self.vill_models = {k: MDL.load_anim('aldeao_' + k) for k in VILLAGER_KINDS}
+        marco(0.86)
         self.vill_h = {k: float(m.pose('hi', 'idle', 0)[0][:, 1].max()) for k, m in self.vill_models.items()}
         self.volumar_pos = VOLUMAR_POS.copy()
         self.end_t = None
@@ -941,15 +952,23 @@ class Fase9(Phase):
         vol = loudest ** 1.4
         if self.ritual is not None:
             vol *= 0.35                                     # durante o ritual, os sussurros ficam ao fundo
-        audio.get().loop('whisper_loop', vol > 0.03, vol)
-        audio.get().duck(1.0 - 0.75 * loudest ** 0.8)
+        cine = self.state == 'limbo' and self.limbo is not None and self.limbo.cine is not None
+        if cine:                                            # cutscene da restauração: só as pedras se ouvem
+            lb = self.limbo.letterbox()
+            audio.get().loop('whisper_loop', False)
+            audio.get().duck(1.0 - 0.65 * lb)
+        else:
+            audio.get().loop('whisper_loop', vol > 0.03, vol)
+            audio.get().duck(1.0 - 0.75 * loudest ** 0.8)
         # zumbido grave do buraco negro (tools/bake_buraco_negro.py): sempre presente no Limbo e mais forte
-        # olhando para baixo, na direção dele; quase some nas visões dos rituais (que acontecem em Planícia)
+        # olhando para cima, na direção dele; quase some nas visões dos rituais (que acontecem em Planícia)
         bh = 0.0
         if self.state == 'limbo' and self.limbo is not None and self.end_t is None:
-            bh = 0.5 + 0.35 * min(1.0, max(0.0, -self.pitch / 45.0))
+            bh = 0.5 + 0.35 * min(1.0, max(0.0, (self.pitch - 5.0) / 40.0))
             if self.ritual is not None:
                 bh *= 0.25
+            if cine:
+                bh *= 1.0 - 0.6 * self.limbo.letterbox()
         audio.get().positional('amb_blackhole', bh)
 
     def update_decor(self, dt):
@@ -1492,6 +1511,11 @@ class Fase9(Phase):
             self.update_epilogue(dt)
         if paused or self.ritual is not None or self.end_t is not None:
             return
+        if self.state == 'limbo' and self.limbo is not None and self.limbo.cine is not None:
+            if not self.limbo.cine_done():          # cutscene da restauração: o jogador só assiste
+                self.hud_hint = ''                   # (a música e os sussurros abaixam em update_altars)
+                return
+            self.end_limbo_cine()
         self.cool -= dt
         self.hurt = max(0, self.hurt - dt)
         self.iframes = max(0.0, self.iframes - dt)
@@ -1718,13 +1742,47 @@ class Fase9(Phase):
                                         'entre os mundos. Você terá de ir sozinho, Lineu.'),
                   ('Sir Lineu', 'knight', 'Sozinho... Tudo bem. Por Planícia!')])
 
+    # ------------------------------------------------- telas de carregamento dos portais
+    def abrir_carga(self, nome, trabalho, ao_fim):
+        """Atravessar um portal: a tela de carregamento cobre a fase enquanto o outro mundo é montado (o trabalho
+        roda com a tela já à vista) e some quando o jogador aperta uma tecla; aí ao_fim segue a história."""
+        def fim():
+            self.carga = None
+            ao_fim()
+        audio.get().stop_positional()
+        audio.get().stop_loop()
+        pygame.mixer.music.fadeout(700)
+        self.carga = TelaCarregamento(nome, trabalho, fim, auto=self.game.driver is not None)
+        self.sync_mouse()
+
+    def update(self, dt):
+        if self.carga is not None:
+            self.carga.update(dt)
+            return
+        super().update(dt)
+
+    def draw(self, surf):
+        if self.carga is not None:
+            self.carga.draw(surf)
+            return
+        super().draw(surf)
+
     def enter_limbo(self):
+        if self.carga is None:
+            self.abrir_carga('limbo', self.carregar_limbo, self.chegar_limbo)
+
+    def carregar_limbo(self):
         if self.limbo is None:
             self.limbo = LB.Limbo(self)
+        marco(0.7)
         self.state = 'limbo'
         self.pos = self.limbo.spawn() + np.array([0, EYE_H, 0])
         self.gy = 0.0
         self.yaw, self.pitch = 0.0, 4.0
+        if self.gpu:
+            self.prewarm_gpu()                     # texturas e malhas do Limbo sobem para a GPU ainda aqui
+
+    def chegar_limbo(self):
         self.flash = 1.0
         audio.sfx('portal_whoosh', 1.0)
         audio.sfx('phase_jump', 0.7)
@@ -1788,13 +1846,58 @@ class Fase9(Phase):
         self.toast('O portal de volta se abriu na borda da ilha.', C['gold'], 4)
 
     def return_world(self):
+        if self.carga is None:
+            self.abrir_carga('retorno', self.carregar_retorno, self.chegar_retorno)
+
+    def carregar_retorno(self):
         self.state = 'restore'
         self.portal = None
+        self.set_realista(True)                   # a Planícia transcendida é montada atrás da tela
+        marco(0.6)
+        self.free_limbo()
+        marco(0.7)
+        self.pos = np.array([0.0, EYE_H, -6.0 * K])           # a praça (go_to_plaza, sem o som)
+        self.yaw, self.pitch = 0.0, 6.0
+        self.volumar_pos = self.pos + np.array([3.0, -EYE_H, 4.0])
+        if self.gpu:
+            self.prewarm_gpu()
+
+    def chegar_retorno(self):
         self.flash = 1.0
-        self.set_realista(True)                   # o clarão do portal esconde a troca
         audio.sfx('portal_whoosh', 1.0)
-        self.go_to_plaza(quiet=True)
         self.start_epilogue(back=True)
+
+    # modelos que só existem no Limbo: saem da memória quando Lineu volta (o Limbo não é mais visitado)
+    LIMBO_MODELOS = ('estatua_', 'limbo_', 'arma_', 'livro_geometras')
+
+    def free_limbo(self):
+        """Descarrega o Limbo ao voltar para Planícia: o templo, as estátuas, as armas, as texturas do buraco
+        negro e do céu de nebulosa e os rituais já feitos. Na GPU, as malhas que deixam de ser desenhadas já
+        saem sozinhas (render_gpu._collect); aqui sai o lado da CPU, que segurava tudo até o fim da fase."""
+        import gc
+        self.limbo = None
+        self.rituals = {}
+        if self.limbo_sky is not None:
+            try:
+                self.limbo_sky[0].release()
+            except Exception:
+                pass
+            self.limbo_sky = None
+        for n in [n for n in MDL._cache if isinstance(n, str) and n.startswith(self.LIMBO_MODELOS)]:
+            del MDL._cache[n]
+        gc.collect()
+
+    def free_planicia_simples(self):
+        """Na Planícia transcendida, a vegetação low poly (blocos 'veg'), as nuvens 3D, a grama do shader e as
+        sombras planares deixam de ser desenhadas (vêm as árvores texturizadas, o céu em panorama, a vegetação
+        rasteira e o shadow mapping): saem da memória. As construções e as montanhas continuam."""
+        import gc
+        self.chunks = [ch for ch in self.chunks if not ch['veg']]
+        self.clouds = []
+        self.shadow_mesh = None
+        if self.gpu and hasattr(self.r, 'grass_release'):
+            self.r.grass_release()
+        gc.collect()
 
     def go_to_plaza(self, quiet=False):
         self.pos = np.array([0.0, EYE_H, -6.0 * K])
@@ -1940,6 +2043,8 @@ class Fase9(Phase):
                 print('[Fase IX] Planícia transcendida indisponível:', e)
                 on = False
         self.realista = on
+        if on:
+            self.free_planicia_simples()
         if self.gpu:
             self.r.fx_shadows = on
             self.r.fx_reflect = on
@@ -2213,14 +2318,18 @@ class Fase9(Phase):
             'luz': ('Sir Lineu', 'knight', 'A Espada Solar arde como o próprio Sol! E lá fora as sombras voltaram ao chão.'),
         }
         msg = [lines[key]]
+        then = None
         if n < 5:
             msg.append(('Sir Lineu', 'knight', f'{n} de 5 armas despertas. Faltam {5 - n}.'))
-            self.say(msg)
         else:
             msg += [('Eco de Origo', 'ghost', 'As cinco Artes voltaram ao mundo - não pelas mãos dos deuses, mas pelas de um '
                                               'Geômetra. Planícia está salva do caos.'),
                     ('Eco de Origo', 'ghost', 'As armas ficam aqui, guardadas para sempre. O portal o levará de volta, Lineu.')]
-            self.say(msg, then=self.open_portal_back)
+            then = self.open_portal_back
+        if self.state == 'limbo' and self.limbo is not None:
+            self.limbo_fala = (msg, then)             # só depois da cutscene da restauração (end_limbo_cine)
+        else:
+            self.say(msg, then=then)
 
     # ================================================================ ALDEÕES 3D
     def spawn_villagers(self):
@@ -2407,6 +2516,9 @@ class Fase9(Phase):
     def handle(self, e):
         """ESC fecha o ritual aberto (em vez de voltar ao menu); E abre o ritual do altar próximo,
         conversa com um aldeão ou, no passeio, com Volumar."""
+        if self.carga is not None:
+            self.carga.handle(e)
+            return
         if self.pause:
             super().handle(e)
             return
@@ -3930,7 +4042,7 @@ class Fase9(Phase):
     def sync_mouse(self):
         """Captura o mouse durante o jogo e o libera em diálogos, no pergaminho e no fim."""
         want = (self.mouse_lock and not self.game.driver and not self.show_help and not self.completed
-                and self.pause is None
+                and self.pause is None and getattr(self, 'carga', None) is None
                 and self.ritual is None and self.end_t is None
                 and not (self.dialog and self.dialog.active) and self.game._fade_dir == 0)
         if want != self._grabbed:
@@ -3940,15 +4052,48 @@ class Fase9(Phase):
             pygame.mouse.get_rel()
             self._skip_motion = 2 if want else 0
 
+    def end_limbo_cine(self):
+        """Fim da cutscene da restauração: a câmera já está no olho do jogador, olhando para as colunas que
+        terminam de se erguer; a visão passa a ser dele (mesmo yaw/pitch, sem salto) e vem a fala do ritual."""
+        c = self.limbo.cine
+        self.yaw, self.pitch = c['yaw'], c['pitch']
+        self.limbo.cine = None
+        audio.get().duck(1.0)
+        if self.limbo_fala is not None:
+            msg, then = self.limbo_fala
+            self.limbo_fala = None
+            self.say(msg, then=then)
+
     def draw_limbo(self, surf):
         """O Limbo tem céu, luz e névoa próprios; os do mundo são guardados e devolvidos depois."""
         r = self.r
         saved = (r.light, r.ambient, r.fog_color, r.fog_start, r.fog_end, r.fog_max)
         r.light, r.ambient = cg.normalize((0.35, 0.85, 0.25)), 0.5
         r.fog_start, r.fog_end, r.fog_max = 70, 240, 0.9
+        look_keys = ('look', 'sky_tex', 'sky_off', 'sky_gain', 'sun_col', 'sky_amb', 'gnd_amb', 'exposure', 'bloom_k',
+                     'fx_shadows', 'fx_reflect')
+        saved_look = {k: getattr(r, k) for k in look_keys} if self.gpu else None
         self.limbo.draw_sky(surf, VIEW)
-        eye = self.pos
-        r.set_camera(eye, eye + self.forward(), (0, 1, 0))
+        if self.gpu:
+            # o Limbo nunca foi tocado pelo Vorax: o mesmo modo "look" da Planície transcendida (luz hemisférica,
+            # oclusão de ambiente, bloom), com o céu de nebulosa (tools/bake_ceu_limbo.py) e a luz dourada
+            if self.limbo_sky is None:
+                img = pygame.image.load(os.path.join(ASSETS, 'textures', 'ceu_limbo.png')).convert()
+                with open(os.path.join(ASSETS, 'textures', 'ceu_limbo.json')) as f:
+                    sun_u = json.load(f)['sun_u']
+                L = np.asarray(r.light, dtype=float)
+                self.limbo_sky = (r._tex_from_surface(img, mip=False),
+                                  float((sun_u - math.atan2(L[2], L[0]) / (2 * math.pi)) % 1.0))
+            r.look, r.fx_shadows, r.fx_reflect = True, False, False
+            r.sky_tex, r.sky_off = self.limbo_sky
+            r.sky_gain, r.exposure, r.bloom_k = 1.0, 1.05, 0.85
+            # o buraco negro agora está no alto: a luz de baixo é só o reflexo da grama da ilha (sem o laranja)
+            r.sun_col, r.sky_amb, r.gnd_amb = (1.15, 0.98, 0.78), (0.42, 0.36, 0.62), (0.30, 0.30, 0.27)
+        eye, look = self.pos, self.pos + self.forward()
+        cam = self.limbo.cine_camera()            # cutscene da restauração: a câmera de cinema
+        if cam is not None:
+            eye, look = cam
+        r.set_camera(eye, look, (0, 1, 0))
         r.begin()
         self.limbo.draw(r, eye)
         self.pollen.draw(r)
@@ -3962,7 +4107,16 @@ class Fase9(Phase):
             self.fallback_software(e)
         r = self.r
         r.light, r.ambient, r.fog_color, r.fog_start, r.fog_end, r.fog_max = saved
-        self.draw_hud(surf)
+        if saved_look is not None and r is not None and hasattr(r, 'look'):
+            for k, v in saved_look.items():
+                setattr(r, k, v)
+        if self.limbo is not None and self.limbo.cine is not None:      # faixas de cinema no lugar do HUD
+            bar = int(VIEW.h * 0.11 * self.limbo.letterbox())
+            if bar > 0:
+                pygame.draw.rect(surf, (0, 0, 0), (0, VIEW.y, W, bar))
+                pygame.draw.rect(surf, (0, 0, 0), (0, VIEW.bottom - bar, W, bar))
+        else:
+            self.draw_hud(surf)
         self.draw_flash(surf)
 
     def draw_flash(self, surf):

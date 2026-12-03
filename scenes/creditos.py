@@ -27,8 +27,8 @@ Computação gráfica aqui:
     degradê radial deslocado na direção da luz; faíscas e respingos são partículas (os respingos de
     Croma seguem um lançamento oblíquo e viram flores onde tocam o chão).
 
-Música: coloque o arquivo em assets/music/creditos.ogg (ou .mp3 / .wav). Sem ele, toca a trilha
-da abertura. Se a música for mais longa que os créditos, os painéis se alongam um pouco.
+Música: assets/music/creditos.ogg - "Ending Scene" (orquestral) de nene, CC0, alongada por
+tools/bake_musica_creditos.py. Sem ela, toca a trilha da abertura. Se a música for mais longa que os créditos, os painéis se alongam um pouco.
 """
 import math
 import os
@@ -1321,8 +1321,11 @@ TEXTOS = {
               'pedras depois do Limbo; e Maple Trees, Autumn Tree, Bushes e Bush with Flowers (CC0, Poly Pizza). '
               'Céu e texturas do chão: Poly Haven - Kloofendal 48d Partly Cloudy, Leafy Grass e Dirt Floor (CC0).'),
         ('h', 'As armas do Limbo'),
-        ('p', 'Quaternius - Staff, Dagger e Open Book (CC0). Zsky - Enchanted Bow, jeremy - Paint brush e Chris Lee - '
-              'Sword Gold (CC-BY 3.0). iPoly3D - Crystal (CC0). Todos via Poly Pizza.'),
+        ('p', 'As cinco armas dos deuses foram modeladas no Blender a partir dos desenhos de Matheus Emanuel. '
+              'O livro: Quaternius - Open Book (CC0, Poly Pizza).'),
+        ('h', 'As estátuas dos deuses'),
+        ('p', 'Modeladas no Blender por script, íntegras e em ruínas. Corpos: Blender Studio - Human Base Meshes (CC0). '
+              'Mármore e luz de estúdio: Poly Haven - Marble 01, Marble Cliff 01 e Studio Small 09 (CC0).'),
         ('h', 'Fontes'),
         ('p', 'MedievalSharp (Wojciech Kalinowski) e Press Start 2P (CodeMan38) - SIL Open Font License'),
     ],
@@ -1334,8 +1337,7 @@ TEXTOS = {
               "Dramatic Boss Encounter e Sirens in Darkness."),
         ('h', 'Abertura'), ('p', 'Trevor Lentz - Of Stone (Strings Loop), CC-BY 4.0'),
         ('h', 'Créditos'),
-        ('p', 'Jeremy Zuckerman - tema de encerramento de A Lenda de Korra (© Nickelodeon). Usado sem fins comerciais, '
-              'só neste trabalho acadêmico.'),
+        ('p', 'nene - Ending Scene (versão orquestral), CC0, OpenGameArt'),
         ('h', 'Narração da abertura'), ('p', "Voz 'Eliel' - ElevenLabs"),
         ('h', 'Efeitos sonoros (CC0)'),
         ('p', 'Kenney - RPG Audio, Impact, Interface, UI Audio, Music Jingles, Digital Audio e Sci-fi Sounds. '
