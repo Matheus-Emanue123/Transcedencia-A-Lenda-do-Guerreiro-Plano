@@ -28,6 +28,7 @@ class Vitrine(F9.Fase9):
     music = None
     ambience = []
     intro = []
+    first_person = False         # câmera de cinema: sem o corpo do Lineu nem o balanço da passada
 
     def __init__(self, game):
         # não chama Phase.__init__ (que troca a música, toca o gongo e abre o diálogo de introdução)

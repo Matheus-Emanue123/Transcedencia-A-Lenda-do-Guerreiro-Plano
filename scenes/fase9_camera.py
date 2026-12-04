@@ -61,7 +61,47 @@ CASTLE = np.array([0.0, 0.0, 30.0 * K])
 # desce até CASTLE z - 19,6. Medido do próprio modelo; serve de colisão (o pátio fica fechado pela grade).
 CASTLE_BOX = (-17.0, 17.0, CASTLE[2] - 14.6, CASTLE[2] + 19.8)
 SPAWN = (0.0, -30.0 * K)
+# castelo aberto (Planícia transcendida): a grade levadiça sobe e o pátio vira caminho. A colisão deixa de ser a
+# caixa inteira e passa a ser parede por parede (medido do castle_big visto de cima, relativo a CASTLE):
+# (cx, cz, meia-largura x, meia-largura z)
+CASTLE_PAREDES = [(-9.7, -12.15, 7.3, 1.65), (9.7, -12.15, 7.3, 1.65),      # muralha da frente e torres
+                  (-2.05, -12.2, 0.55, 2.6), (2.05, -12.2, 0.55, 2.6),      # paredes da passagem do portão
+                  (-14.7, 2.8, 1.5, 15.8), (14.7, 2.8, 1.5, 15.8),          # muralhas dos lados
+                  (0.0, 17.6, 16.6, 1.6),                                   # muralha do fundo
+                  (-11.4, -3.2, 1.7, 6.1), (11.4, -3.2, 1.7, 6.1),          # as duas alas do pátio
+                  (-7.0, -10.6, 2.1, 0.75), (7.0, -10.6, 2.1, 0.75),        # escadas para o adarve
+                  (0.0, 7.5, 7.0, 6.9)]                                     # núcleo (torre de menagem)
+# as estátuas dos três criadores no pátio, olhando para o portão: (modelo, x, z relativos ao CASTLE, giro)
+CRIADORES = [('criador_adrian', -5.6, -3.4, 160.0), ('criador_joao', 0.0, -4.8, 180.0),
+             ('criador_matheus', 5.6, -3.4, 200.0)]
+CRIADOR_ESCALA = 2.0                     # 2,45 m (plinto + estátua) -> quase 5 m: monumento
+# Portal do Limiar: o portal amarelo da tela de carregamento, atrás de Lineu quando ele chega ao 3D
+# (modelo: tools/portal_blender/portal.py -> tools/bake_portal_blender.py). Frente em +z, para quem chega.
+PORTAL_POS = (SPAWN[0], SPAWN[1] - 4.2)
+PORTAL_LUZ = (4.1, 0.54, 6.84)          # largura do vão de luz, base e topo (m)
+# cores dos cinco deuses (as das runas da viga do portal transcendido)
+PORTAL_DEUSES = np.array([(255, 214, 90), (90, 205, 255), (255, 100, 160), (130, 255, 140), (255, 244, 200)], float)
+PORTAL_RUNAS = [((i - 4) * 0.62, 7.12, 0.66) for i in range(9)]     # runas na face da viga (jogo, rel. ao portal)
+PORTAL_MEDALHAO = (0.0, 7.89, 0.44)                                  # pentagrama de ouro no frontão
 EYE_H = 1.8
+# Sir Lineu 3D (tools/lineu_blender/modelo.py -> tools/bake_lineu.py): altura do modelo e a primeira pessoa.
+# Os olhos dele ficam a 89% da altura: com 2,0 m eles caem na altura da câmera (EYE_H).
+LINEU_H = 2.0
+LINEU_BACK = 0.04       # o corpo fica um pouco atrás da câmera: olhando para baixo vê-se o peito, não o interior
+# braços em primeira pessoa (presos à câmera, animações FP_*): ombros abaixo do olho e um pouco à frente
+ARM_DROP, ARM_BACK, ARM_LIFT = 0.13, 0.0, 0.0
+PITCH_MIN = -78         # dá para olhar bem para baixo e ver o próprio corpo
+# passada: ciclos (2 passos) por segundo andando, correndo e nadando. O pé toca o chão em 1/4 e 3/4 do ciclo.
+STRIDE_RATE = {'Walk': 1.39, 'Run': 1.85, 'Swim': 0.75, 'CrouchWalk': 1.0}
+# braços da primeira pessoa para cada animação do corpo (agachado usa os mesmos braços de parado/andando)
+FP_ANIM = {'Idle': 'FP_Idle', 'Walk': 'FP_Walk', 'Run': 'FP_Run', 'Jump': 'FP_Jump', 'Crouch': 'FP_Idle',
+           'CrouchWalk': 'FP_Walk'}
+# pulo (ESPAÇO): velocidade inicial e gravidade -> sobe ~1,1 m e fica ~0,65 s no ar: y(t) = v0·t - g·t²/2
+JUMP_V, GRAVITY = 6.8, 20.0
+# agachar (CTRL): o olho desce CROUCH_DROP m e Lineu anda a CROUCH_SPEED da velocidade normal
+CROUCH_DROP, CROUCH_SPEED = 0.62, 0.45
+# balanço da câmera ao andar (amplitudes com bob_k = 1): altura (m), lado (m), rolagem e aceno (graus)
+BOB_Y, BOB_X, BOB_ROLL, BOB_NOD = 0.055, 0.03, 0.9, 0.6
 # santuários: aresta máxima das faces de cada peça (as maiores são subdivididas, ver shrine_mesh). O muro
 # precisa de faces pequenas (as estátuas ficam encostadas nele).
 SHRINE_MAX_EDGE = {'muro': 1.2}
@@ -280,7 +320,9 @@ class Fase9(Phase):
         "pré-calculadas em quadros-chave e o jogo interpola entre eles: v(t) = (1-α)·A + α·B. Os golpes (garras, sopro, "
         "cauda) somam rotações a ossos sobre as poses do modelo, e uma máquina de estados escolhe o próximo ataque.\n\n"
         "Controles: W/A/S/D andam (SHIFT corre), o MOUSE gira a câmera (M solta/prende o mouse; as SETAS também giram), RODA do mouse altera o FOV "
-        "(zoom), ESPAÇO ou clique esquerdo lança raios mágicos, C mostra/oculta os parâmetros da câmera. Dá para entrar nos "
+        "(zoom), o clique esquerdo lança raios mágicos, ESPAÇO pula, CTRL agacha, "
+        "C mostra/oculta os parâmetros da câmera, "
+        "V troca a câmera (primeira pessoa, terceira pelas costas, terceira de frente). Dá para entrar nos "
         "lagos: no fundo Lineu nada, e segurando CTRL mergulha."
     )
     intro = [
@@ -294,6 +336,7 @@ class Fase9(Phase):
                               'mapa. W/A/S/D andam (SHIFT corre) e o mouse olha ao redor.'),
     ]
     outro = []
+    first_person = True          # o jogador controla Lineu (a vitrine do menu desliga: corpo e balanço)
 
     def setup(self):
         self.hq = self.game.hq                 # qualidade gráfica escolhida nas Configurações
@@ -389,6 +432,8 @@ class Fase9(Phase):
         self.in_water = False
         self.underwater = False
         self.ripples = []                           # ondinhas na superfície: [x, z, idade]
+        # Sir Lineu 3D: corpo, braços em primeira pessoa e balanço da câmera ao andar
+        self.load_lineu()
         if self.gpu:
             self.prewarm_gpu()
 
@@ -531,7 +576,11 @@ class Fase9(Phase):
         res = dict(rings=18, N=144) if self.gpu else {}
         self.lakes = [self.build_lake(cx, cz, ax, az, **res) for cx, cz, ax, az in LAKES]
         # o reino 3D de Volumar: castelo central, moinho, torres de vigia e aldeia
-        add('castle_big', CASTLE[0], CASTLE[2], 8.0, ry=180)          # colisão: CASTLE_BOX (ver in_castle)
+        # colisão: CASTLE_BOX (ver in_castle). Fica fora dos blocos estáticos: na Planícia transcendida é trocado
+        # pelo castle_big_aberto (draw_castelo), com as estátuas dos criadores no pátio
+        self.castle_M = add('castle_big', CASTLE[0], CASTLE[2], 8.0, ry=180)
+        self.build_criadores()
+        self.build_portal_limiar()
         self.mill_pos = at(-28.0, 34.0)
         add('mill', *self.mill_pos, 6.0, ry=30, col=3.0)
         add('watchtower', *at(36, 40), 5.0, ry=-40, col=2.0)
@@ -696,6 +745,198 @@ class Fase9(Phase):
 
     # ================================================================ LAGOS
     lake_edge = staticmethod(lake_edge)
+
+    def build_criadores(self):
+        """As estátuas de Adrian, João Francisco e Matheus (tools/bake_criadores.py) e as caixas de colisão do
+        castelo aberto. Só aparecem e só colidem com a Planícia transcendida."""
+        self.criadores = []
+        self.criador_boxes = []
+        for nome, dx, dz, ry in CRIADORES:
+            m = MDL.load(nome)
+            x, z = CASTLE[0] + dx, CASTLE[2] + dz
+            M = cg.T3(x, 0.0, z) @ cg.Ry(ry) @ cg.S3(CRIADOR_ESCALA, CRIADOR_ESCALA, CRIADOR_ESCALA)
+            self.criadores.append((m, M, (x, z)))
+            self.criador_boxes.append(self.model_box(m, x, z, CRIADOR_ESCALA, ry, shrink=1.0))
+        self.castle_boxes = [(CASTLE[0] + cx, CASTLE[2] + cz, 1.0, 0.0, hx, hz) for cx, cz, hx, hz in CASTLE_PAREDES]
+
+    def castelo_aberto(self):
+        return len(self.restored) >= len(LB.GODS) and self.state != 'limbo'
+
+    def draw_castelo(self, r, eye, cut):
+        """O castelo de Volumar (fechado, ou aberto na Planícia transcendida) e, aberto, as estátuas no pátio."""
+        aberto = self.castelo_aberto()
+        m = self.full(MDL.load('castle_big_aberto' if aberto else 'castle_big'))
+        if math.hypot(CASTLE[0] - eye[0], CASTLE[2] - eye[2]) - 26 < cut and r.visible((CASTLE[0], 10.0, CASTLE[2]), 28.0):
+            r.mesh(m.verts, m.faces, self.castle_M, (200, 200, 200), colors=m.cols, cull=True, static=True)
+        if not aberto:
+            return
+        for mm, M, (x, z) in self.criadores:
+            dist = math.hypot(x - eye[0], z - eye[2])
+            if dist > min(cut, 120.0) or not r.visible((x, 2.5, z), 3.2):
+                continue
+            # na GPU, a malha completa até ~45 m (o rosto aparece); longe, e sempre no software, a simplificada
+            q = mm if (self.gpu and dist < 45.0) else (mm.lod or mm)
+            r.mesh(q.verts, q.faces, M, (200, 200, 200), colors=q.cols, cull=True, static=True)
+
+    def build_portal_limiar(self):
+        """O Portal do Limiar nas duas versões (a transcendida aparece quando as cinco Artes voltam), as pedras
+        que boiam em volta e a grade da luz do vão (cores animadas a cada quadro)."""
+        self.plim = {}
+        for v in ('limiar', 'transcendido'):
+            d = np.load(os.path.join(MDL.MODEL_DIR, f'portal_{v}_pedras.npz'))
+            self.plim[v] = {'m': MDL.load(f'portal_{v}'), 'pv': d['v'].astype(float), 'pf': MDL._unpack(d['n'], d['f']),
+                            'pc': [tuple(int(x) for x in c) for c in d['c']], 'peca': d['peca'],
+                            'ctr': d['centros'].astype(float)}
+        px, pz = PORTAL_POS
+        self.boxes.append((px, pz, 1.0, 0.0, 3.75, 2.15))      # degraus e colunas: não se atravessa o portal
+        w, y0, y1 = PORTAL_LUZ
+        nx, ny = (26, 40) if self.gpu else (14, 22)     # a grade mais fina deixa o redemoinho liso na GPU
+        us, vs = np.linspace(-w / 2, w / 2, nx + 1), np.linspace(y0, y1, ny + 1)
+        V = np.array([(u, y, 0.0) for y in vs for u in us], float)
+        F = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i)
+             for j in range(ny) for i in range(nx)]
+        cu = np.array([(us[i] + us[i + 1]) / 2 for j in range(ny) for i in range(nx)]) / (w / 2)
+        cv = (np.array([(vs[j] + vs[j + 1]) / 2 for j in range(ny) for i in range(nx)]) - (y0 + y1) / 2) / ((y1 - y0) / 2)
+        self.plim_luz = (V, F, np.hypot(cu, cv), np.arctan2(cv, cu))
+        self.plim_M = cg.T3(px, 0.0, pz)
+        # brilho aditivo: halo em volta do vão (GPU) e a luz derramada nos degraus e no chão (os dois renderizadores)
+        self.plim_halo = self.glow_texture(128, 128, lambda u, v: np.exp(-((u / 0.40) ** 2 + (v / 0.46) ** 2) * 2.6))
+        ang = lambda u, v: np.arctan2(v, u)
+        self.plim_raios = self.glow_texture(
+            256, 256, lambda u, v: (0.55 + 0.45 * np.cos(ang(u, v) * 12) ** 8) * np.exp(-np.hypot(u, v) * 3.2)
+            * np.clip(1.4 - np.hypot(u, v) * 1.6, 0, 1))
+        self.plim_chao = self.glow_texture(128, 128, lambda u, v: np.exp(-(u / 0.48) ** 2 * 2.5) *
+                                           np.exp(-((v + 1.0) / 1.15) ** 2 * 2.2))
+        # partículas que saem do vão e sobem devagar (pó de ouro / pó de luz)
+        y0, y1 = PORTAL_LUZ[1], PORTAL_LUZ[2]
+        mk = lambda cols, seed: PX.Emitter((px, (y0 + y1) / 2, pz + 0.1), rate=0, max_n=420, life=(2.2, 4.0),
+                                           speed=(0.25, 0.9), direction=(0, 0.3, 1), spread=0.55,
+                                           gravity=(0, 0.28, 0), drag=0.35, box=(w * 0.9, (y1 - y0) * 0.9, 0.1),
+                                           colors=cols, size=(0.11, 0.02), seed=seed)
+        self.plim_fx = {
+            'limiar': mk(((0.0, (255, 250, 220)), (0.35, (255, 205, 90)), (1.0, (150, 90, 20))), 41),
+            'transcendido': mk(((0.0, (255, 255, 255)), (0.3, (255, 236, 170)), (0.7, (255, 200, 110)),
+                                (1.0, (120, 90, 160))), 42)}
+        for em in self.plim_fx.values():
+            em.glow = True
+        self.plim_acc = 0.0
+
+    @staticmethod
+    def glow_texture(w, h, fn, col=(255, 240, 210)):
+        """Textura RGBA de brilho: fn(u, v) em [-1, 1]^2 -> intensidade 0..1 (cor pré-multiplicada)."""
+        u, v = np.meshgrid(np.linspace(-1, 1, w), np.linspace(-1, 1, h), indexing='ij')
+        k = np.clip(fn(u, v), 0, 1)
+        out = np.zeros((w, h, 4), np.uint8)
+        for i in range(3):
+            out[..., i] = (k * col[i]).astype(np.uint8)
+        out[..., 3] = (k * 255).astype(np.uint8)
+        return out
+
+    def update_portal_limiar(self, dt):
+        if not hasattr(self, 'plim_fx') or self.state == 'limbo':
+            return
+        if math.hypot(self.pos[0] - PORTAL_POS[0], self.pos[2] - PORTAL_POS[1]) > 90:
+            return
+        trans = len(self.restored) >= len(LB.GODS)
+        em = self.plim_fx['transcendido' if trans else 'limiar']
+        self.plim_acc += dt * (30.0 if trans else 14.0)
+        n = int(self.plim_acc)
+        if n:
+            self.plim_acc -= n
+            em.burst(n)
+        for e in self.plim_fx.values():
+            e.update(dt)
+
+    def draw_portal_limiar(self, r, eye):
+        px, pz = PORTAL_POS
+        if math.hypot(eye[0] - px, eye[2] - pz) > 260:
+            return
+        trans = len(self.restored) >= len(LB.GODS)
+        P = self.plim['transcendido' if trans else 'limiar']
+        m = self.full(P['m'])
+        r.mesh(m.verts, m.faces, self.plim_M, (200, 190, 170), colors=m.cols)
+        # luz do vão
+        V, F, rad, ang = self.plim_luz
+        t = self.t
+        gpu = getattr(r, 'gpu', False)
+        if trans:
+            cols = self.portal_iris(rad, ang, t)
+        else:                                 # limiar: redemoinho lento de ouro, como na tela de carregamento
+            k = 0.5 + 0.5 * np.sin(rad * 7.0 - t * 2.2 + ang * 2.0 + np.sin(t * 0.7) * 0.8)
+            k = k * (1.0 - 0.35 * np.clip(rad - 0.6, 0, 1))
+            a, b = np.array([246, 170, 60]), np.array([255, 236, 150])
+            cols = a[None, :] * (1 - k[:, None]) + b[None, :] * k[:, None]
+        cols = [tuple(int(x) for x in c) for c in np.clip(cols, 0, 255)]
+        r.mesh(V, F, self.plim_M, (255, 220, 140), colors=cols, cull=False, light=False)
+        w, y0, y1 = PORTAL_LUZ
+        yc = (y0 + y1) / 2
+        pulso = 0.5 + 0.5 * math.sin(t * 1.7)
+        if gpu:
+            # halo em volta do vão (passa por cima das colunas) e, no transcendido, raios girando devagar
+            hw, hh = (8.5, 10.5) if trans else (7.0, 9.0)
+            o = np.array([px - hw / 2, yc - hh / 2, pz + 0.95])     # à frente das colunas: a luz as banha
+            r.decal(o, (hw, 0, 0), (0, hh, 0), self.plim_halo, layer=1.0,
+                    light=(1.0 + 0.2 * pulso) if trans else (0.5 + 0.1 * pulso), glow=True)
+            if trans:
+                q = math.radians(t * 6.0)
+                R2 = 11.0
+                U = np.array([math.cos(q), math.sin(q), 0.0]) * R2
+                Vv = np.array([-math.sin(q), math.cos(q), 0.0]) * R2
+                c = np.array([px, yc, pz + 1.0])
+                r.decal(c - (U + Vv) / 2, U, Vv, self.plim_raios, layer=1.0, light=0.5 + 0.12 * pulso, glow=True)
+        # a luz derramada nos degraus (topo, y = 0,54) e no chão à frente
+        lk = (0.85 + 0.15 * pulso) if trans else (0.5 + 0.1 * pulso)
+        r.decal((px - 2.9, 0.555, pz - 0.05), (5.8, 0, 0), (0, 0, 1.4), self.plim_chao, layer=0.6, light=lk, glow=True)
+        r.decal((px - 4.6, 0.04, pz + 2.1), (9.2, 0, 0), (0, 0, 6.5), self.plim_chao, layer=0.55, light=lk * 0.8,
+                glow=True)
+        # runas e pentagrama acesos (transcendido): pulsam um depois do outro
+        if trans:
+            for j, (rx, ry, rz) in enumerate(PORTAL_RUNAS):
+                kk = 0.5 + 0.5 * math.sin(t * 2.4 - j * 0.7)
+                col = tuple(int(x) for x in PORTAL_DEUSES[j % 5])
+                r.sphere(np.array([px + rx, ry, pz + rz]), 0.045 + 0.04 * kk, col)
+            mx, my, mz = PORTAL_MEDALHAO
+            r.sphere(np.array([px + mx, my, pz + mz]), 0.14 + 0.04 * pulso, (255, 236, 170))
+            r.sphere(np.array([px, yc, pz + 0.15]), 0.30 + 0.08 * pulso, (255, 252, 240))   # coração da luz
+        self.plim_fx['transcendido' if trans else 'limiar'].draw(r)
+        # pedras e cristais: cada um boia e gira sozinho
+        n = len(P['ctr'])
+        i = np.arange(n)
+        boia = 0.16 * np.sin(t * 1.1 + i * 1.7)
+        giro = np.radians(t * (18.0 + 9.0 * (i % 5)) + i * 40.0)
+        g = giro[P['peca']]
+        c, s_ = np.cos(g), np.sin(g)
+        lv = P['pv']
+        wv = np.stack([lv[:, 0] * c + lv[:, 2] * s_, lv[:, 1], -lv[:, 0] * s_ + lv[:, 2] * c], axis=1)
+        ctr = P['ctr'].copy()
+        ctr[:, 1] += boia
+        # array novo a cada quadro: na GPU, o mesmo array seria tomado por malha estática
+        r.mesh(wv + ctr[P['peca']], P['pf'], self.plim_M, (150, 150, 150), colors=P['pc'])
+
+    @staticmethod
+    def portal_iris(rad, ang, t):
+        """Luz do portal transcendido, cor por face: núcleo branco que pulsa, cinco braços em espiral (as cores dos
+        cinco deuses) girando em volta dele e ondas de luz que correm para o centro; borda em ouro."""
+        rot = ang - t * 0.55 + rad * 2.6                                   # espiral girando
+        braco = 0.5 + 0.5 * np.cos(rot * 5.0)                              # cinco braços
+        braco = braco ** 2.2
+        onda = 0.5 + 0.5 * np.sin(rad * 11.0 + t * 3.4)                    # ondas correndo para dentro
+        # deus de cada braço: o setor da espiral (interpola entre vizinhos para a cor correr lisa)
+        x = (rot / (2 * np.pi) * 5.0) % 5.0
+        i0 = np.floor(x).astype(int) % 5
+        f = (x - np.floor(x))[:, None]
+        deus = PORTAL_DEUSES[i0] * (1 - f) + PORTAL_DEUSES[(i0 + 1) % 5] * f
+        ouro = np.array([255, 200, 110], float)
+        branco = np.array([255, 253, 246], float)
+        nucleo = np.exp(-(rad / (0.30 + 0.05 * math.sin(t * 2.0))) ** 2)[:, None]
+        # base: ouro claro; os braços puxam para a cor do deus (mais forte longe do centro), as ondas clareiam
+        tinta = (braco * np.clip(rad * 1.4, 0, 1) * 0.85)[:, None]
+        c = ouro[None, :] * (1 - tinta) + deus * tinta
+        c = c * (0.78 + 0.22 * onda[:, None]) + 40.0 * (braco * onda)[:, None]
+        c = c * (1 - nucleo) + branco[None, :] * nucleo
+        borda = np.clip((rad - 0.82) / 0.3, 0, 1)[:, None]                 # cantos do vão: ouro mais fundo
+        c = c * (1 - borda) + np.array([235, 150, 60], float)[None, :] * borda
+        return c
 
     def build_lake(self, cx, cz, ax, az, rings=6, N=44):
         """Malha polar da água: anel j (0 = centro) e setor i. O centro é um leque de triângulos e os
@@ -980,6 +1221,7 @@ class Fase9(Phase):
                     em.update(dt)
         for em in self.pfx.values():
             em.update(dt)
+        self.update_portal_limiar(dt)
         for i, em in enumerate(self.crystal_fx):
             if not self.got[i] and abs(self.crystals[i][0] - ex) < 80 and abs(self.crystals[i][2] - ez) < 80:
                 em.update(dt)
@@ -1079,7 +1321,10 @@ class Fase9(Phase):
         mountain = MDL.load('mountain')
         simple = (mountain, MDL.load('rocks'))       # sempre a malha simplificada (pedras: 37 faces bastam)
         groups = {}
+        castelo = MDL.load('castle_big')
         for m, M, (x, z), cull in self.props:
+            if m is castelo:                         # desenhado à parte (draw_castelo): fechado ou aberto
+                continue
             key = 'far' if m is mountain else (math.floor(x / 24), math.floor(z / 24))
             pick = self.full(m) if self.gpu or m not in simple else (m.lod or m)
             groups.setdefault(key, []).append((pick, M, x, z))
@@ -1129,7 +1374,7 @@ class Fase9(Phase):
         x0, x1, z0, z1 = WORLD
         if not (x0 + 2 < x < x1 - 2 and z0 + 2 < z < z1 - 2) or not self.open_ground(x, z, margin + 2.2):
             return False
-        if math.hypot(x - SPAWN[0], z - SPAWN[1]) < 7 or math.hypot(x - VOLUMAR_POS[0], z - VOLUMAR_POS[2]) < 5:
+        if math.hypot(x - SPAWN[0], z - SPAWN[1]) < 7 or math.hypot(x - PORTAL_POS[0], z - PORTAL_POS[1]) < 10.0 or math.hypot(x - VOLUMAR_POS[0], z - VOLUMAR_POS[2]) < 5:
             return False
         if any(math.hypot(x - ax, z - az) < 7.5 + margin for ax, az in ALTARS):
             return False
@@ -1452,13 +1697,18 @@ class Fase9(Phase):
             self.r.set_fov(max(25, min(100, self.r.fov - e.y * 5)))
         elif e.type == pygame.KEYDOWN and e.key == pygame.K_c:
             self.show_cam = not self.show_cam
+        elif e.type == pygame.KEYDOWN and e.key == pygame.K_v and self.first_person:
+            # V: primeira pessoa -> terceira (costas) -> terceira (de frente) -> primeira
+            self.third = (self.third + 1) % 3
+            audio.sfx('ui_toggle')
         elif e.type == pygame.KEYDOWN and e.key == pygame.K_m:
             self.mouse_lock = not self.mouse_lock
             audio.sfx('ui_toggle')
         elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and not self.mouse_lock and not self.game.driver:
             self.mouse_lock = True                     # clicar recaptura o mouse
-        elif (e.type == pygame.KEYDOWN and e.key == pygame.K_SPACE) or \
-                (e.type == pygame.MOUSEBUTTONDOWN and e.button == 1):
+        elif e.type == pygame.KEYDOWN and e.key == pygame.K_SPACE:
+            self.jump()
+        elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
             self.shoot()
         elif e.type == pygame.MOUSEMOTION and (self._grabbed or e.buttons[2]):
             if self._skip_motion > 0:                  # ignora o "salto" logo após capturar
@@ -1466,7 +1716,7 @@ class Fase9(Phase):
                 return
             k = 0.15 if self._grabbed else 0.25
             self.yaw -= e.rel[0] * k
-            self.pitch = max(-60, min(70, self.pitch - e.rel[1] * k))
+            self.pitch = max(PITCH_MIN, min(70, self.pitch - e.rel[1] * k))
 
     def shoot(self):
         if self.cool > 0 or self.state == 'won' or self.cut is not None:
@@ -1474,7 +1724,221 @@ class Fase9(Phase):
         self.cool = 0.28
         audio.sfx('bolt')
         f = self.forward()
-        self.bolts.append({'p': self.pos + f * 0.8 + np.array([0, -0.3, 0]), 'v': f * 42, 't': 1.6})
+        # Lineu estende a mão direita (animação Cast) e o raio sai dela; se já estava lançando, o braço
+        # continua estendido (sem voltar ao começo do gesto)
+        pl = self.pl
+        pl['cast'] = min(pl['cast'], 0.1) if pl['cast'] < self.lineu.dur['Cast'] else 0.0
+        if self.third:
+            p0 = self.pos + f * 0.8 + np.array([0, -0.3, 0])
+        else:
+            M = self.arm_matrix()
+            p0 = (M @ np.append(self.lineu_hand_peak, 1.0))[:3] + f * 0.15
+        self.bolts.append({'p': p0, 'v': f * 42, 't': 1.6})
+
+    # ------------------------------------------------------------ Sir Lineu 3D
+    # O jogador agora tem corpo: o cavaleiro modelado no Blender (tools/lineu_blender/modelo.py), com esqueleto
+    # e animações pré-calculadas (tools/bake_lineu.py). Em primeira pessoa ele aparece em dois pedaços da MESMA
+    # pose: o corpo (tronco e pernas) nos pés do jogador, visto ao olhar para baixo, e os braços presos à câmera
+    # (como nos jogos em primeira pessoa), sempre no canto da tela, balançando com a passada. A cabeça não é
+    # desenhada: a câmera está dentro dela. V alterna para a terceira pessoa (câmera atrás do ombro).
+    def load_lineu(self):
+        self.lineu = MDL.load_anim('lineu_anim')
+        part = np.load(os.path.join(MDL.MODEL_DIR, 'lineu_anim.npz'))['part']
+        _, faces, cols = self.lineu.levels['hi']
+        self.lineu_part = {}
+        for p in (0, 1, 2, 3):
+            idx = np.nonzero(part == p)[0]
+            self.lineu_part[p] = ([faces[i] for i in idx], [cols[i] for i in idx])
+        self.lineu_all = (faces, cols)
+        arm_v = sorted({i for f in self.lineu_part[2][0] for i in f})
+        v0 = self.lineu.pose('hi', 'Idle', 0.0)[0]
+        self.lineu_shoulder = float(max(v0[i, 1] for i in arm_v))
+        # ponta dos dedos da mão direita (lado -x) no auge do gesto de lançar: de onde sai o raio
+        vc = self.lineu.pose('hi', 'FP_Cast', 0.17)[0]
+        self.lineu_hand = max((i for i in arm_v if vc[i, 0] < 0), key=lambda i: vc[i, 2])
+        self.lineu_hand_peak = vc[self.lineu_hand].copy()
+        self.pl = {'anim': 'Idle', 'at': 0.0, 'prev': None, 'pat': 0.0, 'fade': 1.0, 'cast': 9.0}
+        self.step_ph = 0.0           # fase da passada (em ciclos; 1 ciclo = 2 passos)
+        self.bob_k = 0.0             # amplitude do balanço: 0 parado, 1 andando, ~1,5 correndo
+        self.third = 0               # câmera (V): 0 = primeira pessoa, 1 = atrás do ombro, 2 = de frente
+        self.air, self.vy = 0.0, 0.0 # pulo: altura acima do chão e velocidade vertical
+        self.crouch_k = 0.0          # agachado: 0 em pé .. 1 agachado (suavizado)
+        self.land_t, self.land_a = 9.0, 0.0   # aterrissagem: tempo desde o toque e força (afunda a câmera)
+
+    def jump(self):
+        """ESPAÇO: pula, se estiver com os pés no chão (não dá para pular nadando nem agachado)."""
+        if self.cut is not None or self.state == 'won' or self.air > 0 or self.vy > 0 or self.end_t is not None:
+            return
+        wdepth = 0.0 if self.state == 'limbo' else WATER_Y - bed_y(self.pos[0], self.pos[2])
+        if wdepth > 0.6 or self.crouch_k > 0.5:
+            return
+        self.vy, self.air = JUMP_V, 1e-4
+        audio.sfx('step_grass')
+
+    def update_jump(self, dt, wdepth):
+        """Queda livre (Euler semi-implícito): v -= g·dt; y += v·dt. Ao tocar o chão, a câmera afunda."""
+        if self.air <= 0 and self.vy <= 0:
+            return
+        self.vy -= GRAVITY * dt
+        self.air += self.vy * dt
+        if self.air <= 0:
+            self.land_a = min(1.0, -self.vy / JUMP_V)
+            self.land_t = 0.0
+            self.air, self.vy = 0.0, 0.0
+            feet = np.array([self.pos[0], getattr(self, 'gy', 0.0) + 0.05, self.pos[2]])
+            if wdepth > 0.05:
+                self.pfx['splash'].burst(25, np.array([self.pos[0], WATER_Y + 0.05, self.pos[2]]))
+                self.ripples.append([self.pos[0], self.pos[2], 0.0])
+            else:
+                self.pfx['dust'].burst(10, feet, speed=(0.5, 1.8))
+                audio.sfx('step_grass')
+
+    def update_lineu(self, dt, moving, running, swimming, crouching=False):
+        """Escolhe a animação do corpo e avança a passada; devolve True quando um pé toca o chão."""
+        pl = self.pl
+        airborne = self.air > 0 or self.vy > 0
+        if airborne:
+            want = 'Jump'
+        elif swimming:
+            want = 'Swim'
+        elif crouching:
+            want = 'CrouchWalk' if moving else 'Crouch'
+        else:
+            want = ('Run' if running else 'Walk') if moving else 'Idle'
+        step = False
+        self.crouch_k += ((1.0 if crouching else 0.0) - self.crouch_k) * min(1.0, dt * 9)
+        self.land_t += dt
+        if moving and not airborne:
+            old = self.step_ph
+            self.step_ph += STRIDE_RATE[want] * dt
+            step = math.floor(old * 2 - 0.5) != math.floor(self.step_ph * 2 - 0.5)
+        if want != pl['anim']:                       # troca suave: a pose antiga some em 0,2 s
+            pl['prev'], pl['pat'], pl['fade'] = pl['anim'], pl['at'], 0.0
+            pl['anim'] = want
+            if want in ('Idle', 'Crouch', 'Jump'):
+                pl['at'] = 0.0
+        pl['fade'] = min(1.0, pl['fade'] + dt / (0.12 if want == 'Jump' else 0.2))
+        dur = self.lineu.dur[want]
+        if want in ('Idle', 'Crouch', 'Jump'):
+            pl['at'] += dt
+        elif want == 'Swim' and not moving:
+            pl['at'] += dt * 0.4                     # boiando: braçada lenta
+        else:
+            pl['at'] = (self.step_ph % 1.0) * dur    # a animação segue a passada (o pé não escorrega)
+        pl['cast'] += dt
+        target = 0.0 if not moving or swimming or airborne else (0.55 if crouching else 1.45 if running else 1.0)
+        self.bob_k += (target - self.bob_k) * min(1.0, dt * 7)
+        return step
+
+    def lineu_pose(self):
+        """(vértices do corpo, vértices dos braços) na pose atual: a animação de locomoção com a anterior
+        sumindo (fade) e, nos braços, o gesto de lançar por cima."""
+        pl, m = self.pl, self.lineu
+        v = m.pose('hi', pl['anim'], pl['at'])[0]
+        k = pl['fade'] * pl['fade'] * (3 - 2 * pl['fade'])
+        if pl['prev'] is not None and pl['fade'] < 1.0:
+            v = m.pose('hi', pl['prev'], pl['pat'])[0] * (1 - k) + v * k
+        # braços: em primeira pessoa, as animações FP_* (erguidos, à frente do peito); na terceira, as do corpo
+        fp = '' if self.third else 'FP_'
+        arms = v
+        if fp:
+            fa = FP_ANIM.get(pl['anim'])
+            fprev = FP_ANIM.get(pl['prev']) if pl['prev'] is not None and pl['fade'] < 1.0 else None
+            if fa or fprev:
+                arms = m.pose('hi', fa, pl['at'])[0] if fa else v
+                if pl['prev'] is not None and pl['fade'] < 1.0:
+                    prv = m.pose('hi', fprev, pl['pat'])[0] if fprev else v
+                    arms = prv * (1 - k) + arms * k
+        c, dur = pl['cast'], m.dur['Cast']
+        if c < dur:
+            w = max(0.0, min(1.0, c / 0.06, (dur - c) / 0.15))
+            arms = arms * (1 - w) + m.pose('hi', fp + 'Cast', c, loop=False)[0] * w
+        return v, arms
+
+    def view_bob(self):
+        """Balanço da câmera: (deslocamento do olho, rolagem, aceno). O olho desce a cada passo (cúspide quando
+        o pé toca o chão), vai de um lado a outro com o peso do corpo e a cabeça rola e acena um pouco."""
+        if not self.first_person:
+            return np.zeros(3), 0.0, 0.0
+        # aterrissagem do pulo: a câmera afunda e volta em 0,35 s (as pernas amortecem o peso)
+        land = -0.16 * self.land_a * math.sin(math.pi * self.land_t / 0.35) if self.land_t < 0.35 else 0.0
+        k = self.bob_k
+        if k < 1e-3:
+            return np.array([0.0, land, 0.0]), 0.0, land * 20
+        u = 2 * math.pi * self.step_ph
+        y = BOB_Y * k * (abs(math.cos(u)) - 0.6) + land
+        yr = math.radians(self.yaw)
+        right = np.array([-math.cos(yr), 0.0, math.sin(yr)])
+        return (np.array([0.0, y, 0.0]) + right * BOB_X * k * math.sin(u),
+                BOB_ROLL * k * math.sin(u), BOB_NOD * k * (abs(math.cos(u)) - 0.6))
+
+    def player_camera(self):
+        """(olho, alvo, up) do jogador: primeira pessoa com o balanço, ou a câmera atrás do ombro (V)."""
+        off, roll, nod = self.view_bob()
+        y, p = math.radians(self.yaw), math.radians(self.pitch + nod)
+        f = np.array([math.sin(y) * math.cos(p), math.sin(p), math.cos(y) * math.cos(p)])
+        if self.third == 2 and self.first_person:
+            # de frente: a câmera fica diante de Lineu olhando para ele; o mouse (pitch) sobe e desce a câmera
+            # num arco em volta do peito (olhar para baixo = câmera mais alta)
+            target = self.pos - np.array([0.0, 0.5, 0.0])
+            a = math.radians(max(-8.0, min(60.0, 12.0 - self.pitch * 0.7)))
+            fwd = np.array([math.sin(y), 0.0, math.cos(y)])
+            eye = target + (fwd * math.cos(a) + np.array([0.0, math.sin(a), 0.0])) * 3.6
+            if self.state != 'limbo':
+                eye[1] = max(eye[1], self.ground_y(eye[0], eye[2]) + 0.4)
+            return eye, target, (0, 1, 0)
+        if self.third and self.first_person:
+            right = np.array([-math.cos(y), 0.0, math.sin(y)])
+            eye = self.pos - f * 3.6 + right * 0.7 + np.array([0.0, 0.35, 0.0])
+            if self.state != 'limbo':
+                eye[1] = max(eye[1], self.ground_y(eye[0], eye[2]) + 0.4)
+            return eye, self.pos + right * 0.7 + f * 4.0, (0, 1, 0)
+        eye = self.pos + off
+        r = math.radians(roll)
+        side = np.cross(f, (0.0, 1.0, 0.0))
+        side = side / max(1e-9, np.linalg.norm(side))
+        up = np.array([0.0, 1.0, 0.0]) * math.cos(r) + side * math.sin(r)
+        return eye, eye + f, tuple(up)
+
+    def arm_matrix(self):
+        """Braços presos à câmera (sem a rolagem: o mundo balança e os braços não, o que dá a sensação de
+        passo), com os ombros abaixo do olho e o conjunto erguido ARM_LIFT graus para entrar no quadro."""
+        off, _, nod = self.view_bob()
+        e = self.pos + off
+        s = LINEU_H
+        return (cg.T3(*e) @ cg.Ry(self.yaw) @ cg.Rx(-(self.pitch + nod)) @ cg.T3(0, -ARM_DROP, -ARM_BACK)
+                @ cg.Rx(ARM_LIFT) @ cg.S3(s, s, s) @ cg.T3(0, -self.lineu_shoulder, 0))
+
+    def draw_lineu(self, r):
+        """Desenha o cavaleiro do jogador (só fora das cutscenes e das visões dos rituais)."""
+        if not self.first_person or self.cut is not None or self.ritual is not None or self.end_t is not None:
+            return
+        v, arms = self.lineu_pose()
+        s = LINEU_H
+        feet = (getattr(self, 'gy', self.pos[1] - EYE_H)) + self.air     # o chão (suavizado) + a altura do pulo
+        swimming = self.pl['anim'] == 'Swim'
+        if self.third:
+            M = cg.T3(self.pos[0], feet if not swimming else WATER_Y - 1.1, self.pos[2]) @ cg.Ry(self.yaw) \
+                @ cg.S3(s, s, s)
+            faces, cols = self.lineu_part[0]
+            r.mesh(v, faces, M, (200, 200, 200), colors=cols, cull=True)
+            for p in (1, 2, 3):
+                faces, cols = self.lineu_part[p]
+                r.mesh(arms if p == 2 else v, faces, M, (200, 200, 200), colors=cols, cull=True)
+            return
+        if not swimming and self.pitch < -8:         # olhando para baixo: o cinto, o tabardo, as pernas e os pés
+            # agachado, os joelhos sobem para perto do olho: o corpo recua para eles não taparem a visão
+            back = LINEU_BACK + 0.32 * self.crouch_k
+            M = cg.T3(self.pos[0], feet, self.pos[2]) @ cg.Ry(self.yaw) @ cg.T3(0, 0, -back) @ cg.S3(s, s, s)
+            faces, cols = self.lineu_part[0]
+            r.mesh(v, faces, M, (200, 200, 200), colors=cols, cull=True)
+        Ma = self.arm_matrix()
+        faces, cols = self.lineu_part[2]
+        r.mesh(arms, faces, Ma, (200, 200, 200), colors=cols, cull=True, layer=5)
+        c = self.pl['cast']
+        if c < 0.32:                                 # brilho mágico na mão que lança o raio
+            hand = (Ma @ np.append(arms[self.lineu_hand], 1.0))[:3]
+            r.sphere(hand, 0.02 + 0.025 * math.sin(min(1.0, c / 0.32) * math.pi), (170, 230, 255), layer=5.1)
 
     # --------------------------------------------------------------- update
     def on_update(self, dt, paused):
@@ -1521,29 +1985,35 @@ class Fase9(Phase):
         self.iframes = max(0.0, self.iframes - dt)
         k = pygame.key.get_pressed()
         self.yaw += (k[pygame.K_LEFT] - k[pygame.K_RIGHT]) * 90 * dt
-        self.pitch = max(-60, min(70, self.pitch + (k[pygame.K_UP] - k[pygame.K_DOWN]) * 60 * dt))
+        self.pitch = max(PITCH_MIN, min(70, self.pitch + (k[pygame.K_UP] - k[pygame.K_DOWN]) * 60 * dt))
         y = math.radians(self.yaw)
         fw = np.array([math.sin(y), 0, math.cos(y)])
         rt = np.array([-math.cos(y), 0, math.sin(y)])     # f x up (direita da câmera)
         mv = fw * (k[pygame.K_w] - k[pygame.K_s]) + rt * (k[pygame.K_d] - k[pygame.K_a])
         # água: profundidade sob o jogador (0 fora dos lagos e no Limbo)
         wdepth = 0.0 if self.state == 'limbo' else WATER_Y - bed_y(self.pos[0], self.pos[2])
+        # CTRL: agacha em terra e no raso; no fundo do lago o mesmo CTRL mergulha (mais abaixo)
+        crouching = bool(k[pygame.K_LCTRL] or k[pygame.K_RCTRL]) and wdepth <= SWIM_DEPTH and self.air <= 0
+        running = bool(k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]) and wdepth <= 0.05 and not crouching
+        # passada do corpo 3D (animação, balanço da câmera): os passos soam quando o pé toca o chão
+        stepped = self.update_lineu(dt, np.linalg.norm(mv) > 0, running, wdepth > SWIM_DEPTH, crouching)
+        self.update_jump(dt, wdepth)
         if np.linalg.norm(mv) > 0:
-            sp = 17 if (k[pygame.K_LSHIFT] or k[pygame.K_RSHIFT]) else 10.5     # mapa espaçado: anda um pouco mais
+            sp = 17 if running else 10.5                  # mapa espaçado: anda um pouco mais
+            if crouching:                                 # agachado: passos curtos e lentos
+                sp *= CROUCH_SPEED
             if wdepth > SWIM_DEPTH:                       # nadando: bem mais devagar
                 sp *= 0.45
             elif wdepth > 0.05:                           # andando dentro d'água: a água freia as pernas
                 sp *= 0.85 - 0.3 * wdepth / SWIM_DEPTH
-            self.step_t = getattr(self, 'step_t', 0) - dt
-            if self.step_t <= 0:
+            if stepped:
                 if wdepth > 0.05:                         # na água: ondinhas em vez de passos
                     self.ripples.append([self.pos[0], self.pos[2], 0.0])
                     if wdepth < SWIM_DEPTH:
                         self.pfx['splash'].burst(10, np.array([self.pos[0], WATER_Y + 0.05, self.pos[2]]) + fw * 0.6)
                 else:
                     audio.sfx('step_grass')
-                self.step_t = (0.27 if sp > 10.5 else 0.36) if wdepth <= 0.05 else 0.45
-            new = self.pos + mv / np.linalg.norm(mv) * sp * dt
+            new =self.pos + mv / np.linalg.norm(mv) * sp * dt
             if self.state == 'limbo':                     # no Limbo: a borda da ilha e os altares
                 new = self.limbo.constrain(new)
                 blocked = self.limbo.collide
@@ -1578,9 +2048,10 @@ class Fase9(Phase):
             dk = self.dive * self.dive * (3 - 2 * self.dive)
             target = float_y + (deep_y - float_y) * dk
         else:
-            target = self.gy + EYE_H + 0.06 * math.sin(t * 9) * moving
+            # o balanço da passada fica na câmera (view_bob); agachado, o olho desce
+            target = self.gy + EYE_H - CROUCH_DROP * self.crouch_k
         self.eye_y = target if self.eye_y is None else self.eye_y + (target - self.eye_y) * min(1.0, dt * 9)
-        self.pos[1] = self.eye_y
+        self.pos[1] = self.eye_y + self.air              # o pulo não é suavizado: é a própria parábola
         # entrou na água / saiu de baixo d'água: respingo
         wet = wdepth > 0.05
         if wet and not self.in_water:
@@ -2586,7 +3057,7 @@ class Fase9(Phase):
                       ('Vorax', 'dragon', 'Tolos! Enquanto eu viver, o mundo continuará PLANO. Esmaguei seu reino até '
                                           'virar pixels... e farei o mesmo com você!'),
                       ('Volumar', 'wizard', 'Mire com a câmera, Lineu! O centro da tela é a direção de projeção. '
-                                            'ESPAÇO ou clique lança os raios. Desvie do fogo andando e, quando ele pousar, '
+                                            'O clique lança os raios (ESPAÇO pula). Desvie do fogo andando e, quando ele pousar, '
                                             'fique longe das garras e saia da frente do sopro!'),
                       ('Volumar', 'wizard', 'E desta vez você não luta sozinho: eu ataco com minhas magias e, se você se ferir, '
                                             'eu curo você!'),
@@ -2641,7 +3112,10 @@ class Fase9(Phase):
     def collide(self, p, swim=False):
         """swim=True para o jogador: ele entra nos lagos e esbarra nas pedras, montanhas e construções erguidas.
         Volumar e os demais continuam contornando a água (e não ficam presos atrás de pedras)."""
-        if self.in_castle(p[0], p[2], 0.4):
+        if swim and self.castelo_aberto():        # castelo aberto: o jogador entra pelo portão, até o pátio
+            if any(self.in_box(p, b) for b in self.castle_boxes) or any(self.in_box(p, b) for b in self.criador_boxes):
+                return True
+        elif self.in_castle(p[0], p[2], 0.4):
             return True
         for x, z, r in self.colliders:
             if math.hypot(p[0] - x, p[2] - z) < r:
@@ -4089,16 +4563,18 @@ class Fase9(Phase):
             r.sky_gain, r.exposure, r.bloom_k = 1.0, 1.05, 0.85
             # o buraco negro agora está no alto: a luz de baixo é só o reflexo da grama da ilha (sem o laranja)
             r.sun_col, r.sky_amb, r.gnd_amb = (1.15, 0.98, 0.78), (0.42, 0.36, 0.62), (0.30, 0.30, 0.27)
-        eye, look = self.pos, self.pos + self.forward()
+        eye, look, up = self.player_camera()
         cam = self.limbo.cine_camera()            # cutscene da restauração: a câmera de cinema
         if cam is not None:
-            eye, look = cam
-        r.set_camera(eye, look, (0, 1, 0))
+            (eye, look), up = cam, (0, 1, 0)
+        r.set_camera(eye, look, up)
         r.begin()
         self.limbo.draw(r, eye)
         self.pollen.draw(r)
         for em in self.pfx.values():
             em.draw(r)
+        if cam is None:
+            self.draw_lineu(r)
         try:
             r.render(surf)
         except Exception as e:
@@ -4145,9 +4621,13 @@ class Fase9(Phase):
             return
         self.draw_sky(surf)
         f = self.forward()
-        eye = self.pos
         r = self.r
-        r.set_camera(eye, eye + f, (0, 1, 0))
+        if self.first_person:                     # olho do jogador com o balanço da passada (ou a câmera do V)
+            eye, cc, up = self.player_camera()
+            r.set_camera(eye, cc, up)
+        else:
+            eye = self.pos
+            r.set_camera(eye, eye + f, (0, 1, 0))
         if self.cut is not None:                  # cutscene: câmera de cinema
             eye, cc = self.cut_camera()
             r.set_camera(eye, cc, (0, 1, 0))
@@ -4218,6 +4698,7 @@ class Fase9(Phase):
                 continue
             v, fs, cs = ch['mesh']
             r.mesh(v, fs, None, (200, 200, 200), colors=cs, cull=True, static=True)
+        self.draw_castelo(r, eye, cut)
         if self.realista:
             self.draw_real_veg(r, eye, cut)
         # construções esmagadas pelo feitiço: escala Y não uniforme (tremem com cada cristal e
@@ -4287,6 +4768,8 @@ class Fase9(Phase):
                 r.mesh(sh[0], sh[1], cg.T3(d['p'][0], 0.07, d['p'][2]) @ cg.Ry(d['yaw'] + 90), (52, 92, 46),
                        layer=0.6, light=False)
         self.draw_decor(r, eye)
+        if self.state != 'limbo':
+            self.draw_portal_limiar(r, eye)
         self.draw_restore(r, eye)
         if self.portal is not None and self.state == 'restore':
             self.portal.draw(r, MDL.load('rocks'))
@@ -4298,6 +4781,7 @@ class Fase9(Phase):
         self.draw_cut_fx(r)
         self.draw_seal(r)
         self.draw_hazards(r)
+        self.draw_lineu(r)
         try:
             r.render(surf)
         except Exception as e:                   # falha da GPU no meio do jogo: segue no software
@@ -4397,12 +4881,13 @@ class Fase9(Phase):
             k = 0.6 + 0.4 * math.sin(self.t * 5)
             text(surf, 'E  -  SELAR VORAX NO ÚLTIMO CRISTAL', (W // 2, VIEW.bottom - 90), 24,
                  tuple(int(v * k + 255 * (1 - k)) for v in C['gold']), center=True)
-        cx, cy = VIEW.center
-        pygame.draw.circle(surf, (255, 255, 255), (cx, cy), 10, 1)
-        pygame.draw.line(surf, (255, 255, 255), (cx - 16, cy), (cx - 5, cy))
-        pygame.draw.line(surf, (255, 255, 255), (cx + 5, cy), (cx + 16, cy))
-        pygame.draw.line(surf, (255, 255, 255), (cx, cy - 16), (cx, cy - 5))
-        pygame.draw.line(surf, (255, 255, 255), (cx, cy + 5), (cx, cy + 16))
+        if self.third != 2:                       # na câmera de frente a mira cairia em cima do próprio Lineu
+            cx, cy = VIEW.center
+            pygame.draw.circle(surf, (255, 255, 255), (cx, cy), 10, 1)
+            pygame.draw.line(surf, (255, 255, 255), (cx - 16, cy), (cx - 5, cy))
+            pygame.draw.line(surf, (255, 255, 255), (cx + 5, cy), (cx + 16, cy))
+            pygame.draw.line(surf, (255, 255, 255), (cx, cy - 16), (cx, cy - 5))
+            pygame.draw.line(surf, (255, 255, 255), (cx, cy + 5), (cx, cy + 16))
         if self.hurt > 0:
             s = pygame.Surface(VIEW.size, pygame.SRCALPHA)
             s.fill((255, 40, 20, int(160 * self.hurt)))
@@ -4468,7 +4953,7 @@ class Fase9(Phase):
         if self.ritual is None and self.state != 'limbo':
             self.draw_minimap(surf)
         if not self.game.driver and self.ritual is None:
-            tip = 'Mouse: olhar   W/A/S/D: andar   Clique/ESPAÇO: raio   M: soltar mouse' if self._grabbed else \
+            tip = 'Mouse: olhar   W/A/S/D: andar   Clique: raio   ESPAÇO: pular   CTRL: agachar   V: câmera   M: soltar mouse' if self._grabbed else \
                 'Mouse solto - clique na tela ou aperte M para controlar a câmera com o mouse'
             text(surf, tip, (W - 14, H - 26), 15, C['parch'], kind='mono', right=True)
         if self.end_t is not None:

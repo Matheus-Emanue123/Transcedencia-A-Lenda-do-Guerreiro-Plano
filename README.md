@@ -67,6 +67,27 @@ Quando o ritual de Bézia ergue os reinos, os planicianos 2D ganham corpo: **ald
 e aceno, com animação esquelética pré-calculada pela `tools/bake_gltf.py`) passeiam pelos reinos restaurados,
 param e acenam quando Sir Lineu se aproxima e conversam com **E**.
 
+Na Fase IX o jogador tem **corpo**: Sir Lineu 3D, modelado no Blender por script (`tools/lineu_blender/modelo.py`:
+armadura de placas, tabardo azul com o losango dourado de Planícia, cinto e espada, como no sprite do prólogo), com
+esqueleto de 17 ossos e animações (parado, andando, correndo, lançando o raio e nadando) pré-calculadas por
+`tools/bake_lineu.py`. Em primeira pessoa, as manoplas aparecem no canto da tela balançando com a passada e se
+estendem ao lançar o raio (que sai da mão); olhando para baixo aparecem o cinto, a espada e as pernas. A câmera
+**balança com os passos** (desce quando o pé toca o chão, oscila de lado e rola um pouco), e o som do passo sai no
+mesmo instante. **ESPAÇO** pula (uma parábola com gravidade; a câmera afunda na aterrissagem), **CTRL** agacha (no fundo dos lagos o
+CTRL continua mergulhando) e o raio sai com o clique esquerdo. **V** troca a câmera: terceira pessoa pelas costas, terceira pessoa de frente (vendo o rosto de Lineu) e de volta à primeira pessoa.
+
+Atrás de Lineu, onde ele chega ao 3D, fica o **Portal do Limiar**: o portal amarelo da tela de carregamento, agora no mundo.
+São colunas do templo do Limbo sobre degraus gastos com musgo, com a luz do vão girando num redemoinho e pedras que boiam
+e giram em volta. Quando as cinco Artes voltam do Limbo, ele aparece **transcendido**: mármore claro com frisos de ouro,
+frontão com o pentagrama, runas acesas nas cores dos deuses, luz branco-dourada e cristais orbitando. Modelado em
+`tools/portal_blender/portal.py` e levado ao jogo por `tools/bake_portal_blender.py`.
+
+Na Planícia transcendida, a grade levadiça do castelo de Volumar **sobe** (`castle_big_aberto`) e o jogador entra
+pelo portão até o pátio, onde ficam as **estátuas dos três criadores**: Adrian, João Francisco e Matheus, de corpo
+inteiro sobre plintos com os nomes. Cada rosto foi medido das fotos de referência (marcos faciais do MediaPipe,
+ajustados sobre uma cabeça base por RBF) e esculpido no Blender por script, com cabelo, barba, óculos e roupas
+próprios (`tools/guardioes_blender/`). No pátio, a colisão passa a ser parede por parede.
+
 De volta a Planícia não há cena final passiva: Sir Lineu fica **livre para passear** pelo mundo 3D restaurado,
 com fogos de artifício (partículas) sobre o castelo. Quando o jogador quiser encerrar, fala com o espírito de Volumar
 na Praça do Castelo e o "FIM" aparece sobre o próprio mundo 3D.
@@ -150,7 +171,7 @@ ESC encerra a demonstração.
 
 ### Controles gerais
 - **Prólogo**: SETAS andam, ESPAÇO pula, E conversa com os aldeões
-- **Fase IX**: depois de derrotar Vorax, **E** o sela no último cristal; o MOUSE gira a câmera (fica capturado durante o jogo; M solta/prende), W/A/S/D andam (SHIFT corre), clique ou ESPAÇO lançam raios, RODA altera o FOV; nos lagos dá para nadar e **CTRL** mergulha; entre no portal para o Limbo; lá, **E** toca as armas, lê o livro e abre o ritual do altar próximo, e **ESC** fecha o ritual; **E** também conversa com os aldeões e, no passeio final, com Volumar (encerra a jornada)
+- **Fase IX**: depois de derrotar Vorax, **E** o sela no último cristal; o MOUSE gira a câmera (fica capturado durante o jogo; M solta/prende), W/A/S/D andam (SHIFT corre), **ESPAÇO** pula, **CTRL** agacha, o clique lança raios, **V** troca a câmera (1ª pessoa, 3ª pelas costas, 3ª de frente), RODA altera o FOV; nos lagos dá para nadar e **CTRL** mergulha; entre no portal para o Limbo; lá, **E** toca as armas, lê o livro e abre o ritual do altar próximo, e **ESC** fecha o ritual; **E** também conversa com os aldeões e, no passeio final, com Volumar (encerra a jornada)
 - **ESPAÇO / ENTER / clique**: avança os diálogos (TAB pula o diálogo)
 - **H**: pergaminho com o conceito da fase
 - **F5**: reinicia a fase
@@ -291,7 +312,13 @@ Na Fase IX o pipeline ganhou também:
   usam geometria simples: distância ponto-segmento (jato de fogo, corpo comprido em terra), produto escalar e
   vetorial com a frente do dragão (alcance e lado da garra/cauda).
 
-Para refazer os modelos animados depois de trocar o `.glb`: `python tools/bake_gltf.py`.
+Para refazer os modelos animados depois de trocar o `.glb`: `python tools/bake_gltf.py`. Para refazer o Sir Lineu 3D:
+`blender --background --python tools/lineu_blender/modelo.py` e depois `python tools/bake_lineu.py`.
+Para refazer o Portal do Limiar: `blender --background --python tools/portal_blender/portal.py` e depois
+`blender -b design/blender/portal_planicia.blend -P tools/bake_portal_blender.py`.
+Para refazer as estátuas dos criadores: `blender -b -P tools/guardioes_blender/criadores.py -- estatuas` e depois
+`blender -b tools/guardioes_blender/criadores_estatuas.blend -P tools/bake_criadores.py` (o castelo aberto:
+`python tools/bake_cenario.py castle_big_aberto`).
 
 Na Restauração de Planícia:
 - **sistema de partículas** próprio (`engine/particles.py`), vetorizado com numpy: emissor (ponto ou caixa, taxa,
@@ -339,6 +366,12 @@ scenes/
 tools/
   bake_gltf.py          leitor de glTF/GLB + skinning: pré-calcula as animações e simplifica a vegetação
   bake_armas_blender.py armas dos deuses modeladas no Blender -> modelos do jogo
+  lineu_blender/        Sir Lineu 3D modelado e animado no Blender por script (+ prévias renderizadas)
+  bake_lineu.py         Sir Lineu (.glb) -> modelo animado do jogo, com as partes da primeira pessoa
+  portal_blender/       Portal do Limiar (Fase IX), nas versões limiar e transcendida, modelado no Blender por script
+  bake_portal_blender.py  Portal do Limiar -> modelos do jogo (estrutura + pedras que boiam)
+  guardioes_blender/    estátuas dos criadores: rostos medidos das fotos (MediaPipe + RBF), cabelo, roupas, plintos
+  bake_criadores.py     estátuas dos criadores -> modelos do jogo (rosto com mais detalhe que o resto)
 assets/                 sprites, fontes, modelos (fontes .glb em assets/models/src) e licenças
 ```
 
@@ -366,6 +399,8 @@ assets/                 sprites, fontes, modelos (fontes .glb em assets/models/s
   esqueleto, voo e poses em terra (parado, andando, correndo). Recolorido em vermelho-sangue e com as animações de
   ataque, sopro, garras, rugido, cauda, dano e morte criadas por `tools/bake_gltf.py` (adaptação distribuída sob a mesma licença; ver `assets/licencas/MattBas_CC-BY-SA.txt`)
 - **Demais modelos 3D** (CC0), lidos de OBJ/MTL e simplificados por `engine/model.py`:
+  - Sir Lineu 3D (Fase IX): modelo original, gerado no Blender por `tools/lineu_blender/modelo.py` (cena
+    `design/blender/sir_lineu.blend`)
   - Armas dos deuses: modeladas no Blender a partir dos desenhos de Matheus Emanuel (cena `design/blender/armas_dos_deuses.blend`, convertidas por `tools/bake_armas_blender.py`); livro do Limbo (Poly Pizza; `tools/bake_gltf.py armas`): Quaternius, *Open Book* (CC0) - ver `assets/licencas/Armas_Limbo.txt`
   - Estátuas dos cinco deuses no Limbo, em ruínas até o ritual de cada deus e íntegras depois (cena `design/blender/estatuas_deuses.blend`, gerada por `tools/estatuas_blender/cena_final.py`; levadas ao jogo por `tools/bake_estatuas_blender.py`, com a cor dos materiais assada por face): corpos de Blender Studio, *Human Base Meshes* (CC0); mármore e HDRI de estúdio de Poly Haven, *Marble 01*, *Marble Cliff 01* e *Studio Small 09* (CC0) - ver `assets/licencas/Estatuas_Deuses_CC0.txt`
   - Volumar: Quaternius, *RPG Characters* (Wizard), com o manto tingido de roxo; na Fase IX, a versão animada

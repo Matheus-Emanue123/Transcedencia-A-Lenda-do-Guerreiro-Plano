@@ -94,7 +94,7 @@ def save(dst, v, f, c, hi, lo):
     """Grava duas malhas: a completa (até RICH·hi faces, usada com a GPU) e a simplificada (hi faces, usada pelo
     renderizador por software e pela abertura). Montanhas e pedras, sempre longe ou pequenas, ficam no software
     com o orçamento lo."""
-    hi, lo = hi * RICH, (lo if dst in ('mountain', 'rocks', 'castle_big') else hi)
+    hi, lo = hi * RICH, (lo if dst in ('mountain', 'rocks', 'castle_big', 'castle_big_aberto') else hi)
     vh, fh, ch = MDL.simplify_qem(v, f, c, hi) if len(f) > hi else (v, f, c)
     vl, fl, cl = MDL.simplify_qem(v, f, c, lo) if len(f) > lo else (v, f, c)
     MDL.save_npz(os.path.join(OUT, dst + '.npz'), vh, fh, ch, vl, fl, cl)
@@ -214,12 +214,14 @@ def round_tower(x, z, s, levels=2, flag_ry=0.0):
     return p
 
 
-def castle_big():
+def castle_big(aberto=False):
     """Castelo de Volumar, a fortaleza: o castelo pequeno (torre de menagem e quatro torres hexagonais) vira
     o núcleo, recuado, dentro de uma MURALHA externa com torres redondas nos cantos. Na frente, a casa do
     portão: passagem em arco, grade levadiça, ponte levadiça e torres redondas dos lados. Entre a muralha e o
     núcleo fica o pátio, com duas alas (salões com telhado) e escadas para o adarve.
-    Montado com a frente em -z; no fim gira 180°, como o castelo pequeno."""
+    Montado com a frente em -z; no fim gira 180°, como o castelo pequeno.
+    aberto=True grava castle_big_aberto: a grade levadiça erguida para dentro da casa do portão (a Planícia
+    transcendida abre o castelo, e o pátio guarda as estátuas dos criadores)."""
     p = []
     DZ = 2.2                                                     # núcleo recuado: abre o pátio na frente
     core = [(C + 'tower-square-base', M(0, 0, 0, s=2.2)),
@@ -268,7 +270,7 @@ def castle_big():
     p += [(C + 'tower-square-arch', M(0, 0, -R, s=G)),
           (C + 'tower-square-mid-windows', M(0, 1.01 * G, -R, s=G)),
           (C + 'tower-square-top-roof-high', M(0, 2.02 * G, -R, s=G)),
-          (C + 'gate', M(0, 0, -R - 0.2, ry=90, s=2.25)),                          # grade levadiça
+          (C + 'gate', M(0, 1.5 if aberto else 0.0, -R - 0.2, ry=90, s=2.25)),     # grade levadiça
           (C + 'bridge-draw', M(0, 0.02, -R - 1.08, ry=-90, s=(2.4, 1, 1.7))),       # ponte baixada
           (C + 'flag-banner-long', M(-0.75, 1.15 * G, -R - 1.12, ry=90, s=1.0)),
           (C + 'flag-banner-long', M(0.75, 1.15 * G, -R - 1.12, ry=90, s=1.0))]
@@ -282,7 +284,7 @@ def castle_big():
         p.append((C + 'stairs-stone', M(3.0 * sx, 0, -R + 0.62, ry=90, s=(2.2, 2.25, 2.2))))
     v, f, c = compose(p, fortress_color)
     v[:, [0, 2]] *= -1                     # Ry(180): o portão vai para +z
-    save('castle_big', fit(v, height=2.53), f, c, 8000, 2600)    # na GPU, a malha inteira (sem simplificar)
+    save('castle_big_aberto' if aberto else 'castle_big', fit(v, height=2.53), f, c, 8000, 2600)    # na GPU, a malha inteira
 
 
 def watchtower():
@@ -459,7 +461,7 @@ def lily():
         save(name, v, f, c, 80, 30)
 
 
-JOBS = {'castle': castle, 'castle_big': castle_big, 'watchtower': watchtower, 'house': lambda: house('house', False, 'roof-gable'),
+JOBS = {'castle': castle, 'castle_big': castle_big, 'castle_big_aberto': lambda: castle_big(True), 'watchtower': watchtower, 'house': lambda: house('house', False, 'roof-gable'),
         'house_b': lambda: house('house_b', True, 'roof-high-gable'), 'mill': mill, 'well': well, 'rocks': rocks,
         'mountain': mountain, 'crystal': crystal, 'cloud': cloud, 'obelisk': obelisk, 'hat': hat,
         'flowers': flowers, 'lily': lily}

@@ -536,7 +536,7 @@ class Driver:
                           buttons=(0, 0, 1))
                 shot_t -= self.dt
                 if abs(dy) < 3.5 and abs(dp) < 3.5 and shot_t <= 0:
-                    self.key(K.K_SPACE, ' ')
+                    self.post(K.MOUSEBUTTONDOWN, pos=(W // 2, H // 2), button=1)      # clique: raio (ESPAÇO pula)
                     shot_t = random.uniform(1.3, 2.2)      # sem pressa: a demo mostra os golpes de Vorax
                 self.say(f'Vorax: {d["hp"]}/{d["max"]} de vida   -   corações: {sc.hearts}')
             yield 0

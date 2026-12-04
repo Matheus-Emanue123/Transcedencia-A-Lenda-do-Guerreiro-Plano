@@ -20,3 +20,11 @@ design/
 # executável (python -m PyInstaller transcendencia.spec)
 build/
 dist/
+
+# estátuas dos criadores: .blend gerados pelos scripts, prévias renderizadas e recortes das fotos de referência
+# (os marcos medidos ficam em tools/guardioes_blender/marcos/*.npz)
+tools/guardioes_blender/*.blend
+tools/guardioes_blender/*.blend1
+tools/guardioes_blender/previas/
+tools/guardioes_blender/marcos/*.jpg
+erro.log

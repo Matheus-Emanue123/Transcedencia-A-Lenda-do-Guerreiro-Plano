@@ -312,15 +312,26 @@ def pose_vertices(g, scene, prims, G):
 
 
 # ----------------------------------------------------------------- bake
-def bake(src, dst, fps=20, cells=20, length=1.15, recolor=None, keep=None, synth=None, ref=None, height=None):
+def bake(src, dst, fps=20, cells=20, length=1.15, recolor=None, keep=None, synth=None, ref=None, height=None,
+         parts=None):
+    """parts = {nome do osso: rótulo inteiro}: grava também a PARTE de cada face (d['part'], só no nível hi),
+    pelo osso de maior peso do primeiro vértice. Ossos fora do dicionário recebem 0."""
     from engine.model import cluster
     g = GLB(src)
     scene = Scene(g)
     prims = collect_primitives(g)
-    faces, cols, off = [], [], 0
+    faces, cols, fparts, off = [], [], [], 0
     for pr in prims:
         faces.extend(tuple(int(i) + off for i in t) for t in pr['tri'])
         cols.extend(recolor(pr['mat'], c) if recolor else c for c in pr['fcols'])
+        if parts is not None:
+            if pr['skin'] is not None:
+                joints = g.json['skins'][pr['skin']]['joints']
+                dom = pr['J'][np.arange(len(pr['J'])), np.argmax(pr['W'], axis=1)]
+                lab = [parts.get(g.nodes[joints[int(j)]].get('name'), 0) for j in dom]
+                fparts.extend(lab[int(t[0])] for t in pr['tri'])
+            else:
+                fparts.extend([0] * len(pr['tri']))
         off += len(pr['pos'])
 
     anims = [a for a in scene.anims if keep is None or a[0] in keep]
@@ -357,6 +368,7 @@ def bake(src, dst, fps=20, cells=20, length=1.15, recolor=None, keep=None, synth
     keepf = [k for k, f in enumerate(faces) if len(set(f)) == 3]
     faces = [faces[k] for k in keepf]
     cols = [cols[k] for k in keepf]
+    fparts = [fparts[k] for k in keepf] if parts is not None else None
     for k in frames:
         frames[k] = (frames[k][0], frames[k][1][:, first])
 
@@ -376,6 +388,8 @@ def bake(src, dst, fps=20, cells=20, length=1.15, recolor=None, keep=None, synth
     d = {'names': np.array(list(frames)), 'fps': np.float32(fps)}
     pack_faces(d, '', faces, cols)
     pack_faces(d, 'lo_', faces_lo, cols_lo)
+    if fparts is not None:
+        d['part'] = np.array(fparts, dtype=np.uint8)
     for i, (name, (dur, F)) in enumerate(frames.items()):
         d[f'dur{i}'] = np.float32(dur)
         d[f'f{i}'] = F.astype(np.float16)
