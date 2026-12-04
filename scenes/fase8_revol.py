@@ -21,6 +21,7 @@ INFO = pygame.Rect(16, 562, W - 32, 138)
 ES = 150                                   # pixels por unidade no editor
 EO = (EDIT.x + 50, EDIT.bottom - 40)       # origem (r=0, y=0) no editor
 M_PROFILE = 16                              # amostras do perfil
+TARGET_TOL = 0.085                          # raio (unidades) da zona de acerto de cada ponto de controle
 
 TASKS = [
     {'name': 'Elmo Volumétrico', 'start': [(0, 2.6), (0.5, 2.2), (0.6, 1.0), (0.4, 0.3)],
@@ -202,6 +203,18 @@ class Fase8(Phase):
         mirror = [(EO[0] - (x - EO[0]), y) for x, y in [e2s(p) for p in self.profile()]]
         pygame.draw.lines(surf, (90, 70, 60), False, mirror, 2)
         T = TASKS[self.ti]
+        # zonas de acerto: com cada Pi a < 0.1 do alvo, o erro de Hausdorff fica < 0.1
+        # (a Bézier é combinação convexa dos pontos de controle)
+        rad = TARGET_TOL * ES
+        for i in T['drag']:
+            tp = T['target'][i]
+            c = e2s(tp)
+            inside = math.hypot(self.pts[i][0] - tp[0], self.pts[i][1] - tp[1]) < TARGET_TOL
+            col = (120, 230, 140) if inside else (240, 200, 80)
+            for k in range(16):
+                a = k * math.tau / 16
+                pygame.draw.circle(surf, col, (int(c[0] + rad * math.cos(a)), int(c[1] + rad * math.sin(a))), 2)
+            pygame.draw.circle(surf, col, (int(c[0]), int(c[1])), 2)
         cps = [e2s(p) for p in self.pts]
         for i in range(3):
             dashed_line(surf, (200, 180, 255), cps[i], cps[i + 1], 1, 6)

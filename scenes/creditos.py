@@ -56,7 +56,7 @@ SCROLL = 26.0             # velocidade dos créditos que rolam (px/s)
 TXT_Y, TXT_W, TXT_H = 70, 640, 580
 MUSIC_DIR = os.path.join(ASSETS, 'music')
 
-EQUIPE = ['Matheus Emanuel', 'João Teles', 'adrianpaivaa']
+EQUIPE = ['Matheus Emanuel da Silva', 'João Francisco Teles da Silva', 'Adrian Henrique de Abreu Paiva']
 
 
 def hexc(s):
